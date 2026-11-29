@@ -69,6 +69,8 @@ Network:
       --live                 Record live HLS streams (stops when the stream ends or on Ctrl-C, keeping what was captured)
       --max-duration SEC     Live recording: stop after SEC seconds of media
       --max-segments N       Live recording: stop after N segments
+      --from SEC             VOD HLS only: download from SEC seconds into the media (whole segments)
+      --to SEC               VOD HLS only: stop at SEC seconds into the media (whole segments)
       --cookies FILE         Send cookies from a Netscape cookies.txt file, only to the hosts they belong to
   -N, --concurrent-fragments N   HLS segments fetched in parallel (default: 4)
   -R, --retries N                Retries per request (default: 3)
@@ -176,6 +178,8 @@ export async function main(argv: string[]): Promise<number> {
         live: { type: "boolean" },
         "max-duration": { type: "string" },
         "max-segments": { type: "string" },
+        from: { type: "string" },
+        to: { type: "string" },
         cookies: { type: "string" },
         "config-location": { type: "string" },
         "no-config": { type: "boolean" },
@@ -306,7 +310,17 @@ export async function main(argv: string[]): Promise<number> {
     live: !!values.live,
     maxDuration: values["max-duration"] ? num(values["max-duration"], 0) || undefined : undefined,
     maxSegments: values["max-segments"] ? num(values["max-segments"], 0) || undefined : undefined,
+    from: values.from !== undefined ? num(values.from, -1) : undefined,
+    to: values.to !== undefined ? num(values.to, -1) : undefined,
   };
+  if (values.from !== undefined && !(opts.from! >= 0)) {
+    log.error("--from must be a number of seconds >= 0");
+    return 2;
+  }
+  if (values.to !== undefined && !(opts.to! > 0)) {
+    log.error("--to must be a number of seconds > 0");
+    return 2;
+  }
   for (const k of Object.keys(opts) as Array<keyof typeof opts>) if (opts[k] === undefined) delete opts[k];
 
   // Ctrl-C cancels in-flight work cleanly (partial .part files are kept for resume)

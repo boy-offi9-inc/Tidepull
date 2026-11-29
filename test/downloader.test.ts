@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { RateLimiter, downloadHls, downloadHttp } from "../src/core/downloader.ts";
+import { RateLimiter, downloadHls, downloadHttp, sliceByDuration } from "../src/core/downloader.ts";
 import { downloadHlsSubtitles } from "../src/core/subtitles.ts";
 import { Http } from "../src/core/http.ts";
 import { startFixture, waitFor, type Fixture } from "./fixture.ts";
@@ -122,6 +122,33 @@ test("hls: a limiter applies to segment writes", async () => {
   await downloadHls(`${fx.base}/hls/high/index.m3u8`, dest, { ...base, concurrency: 3, limiter: new RateLimiter(100_000) }); // 100 KB in ~1 s
   assert.ok(Date.now() - t0 >= 850, `took ${Date.now() - t0} ms`);
   assert.ok((await readFile(dest)).equals(Buffer.concat(fx.plainSegs)));
+});
+
+test("sliceByDuration: whole-segment selection with overlap", () => {
+  const segs = [4, 4, 4, 4, 4].map((duration, seq) => ({ url: `s${seq}`, seq, duration }));
+  // exact segment boundaries
+  assert.deepEqual(sliceByDuration(segs, 8, 12).map((s) => s.seq), [2]);
+  // window straddling boundaries: overlaps are included
+  assert.deepEqual(sliceByDuration(segs, 9, 15).map((s) => s.seq), [2, 3]);
+  // open-ended `to`
+  assert.deepEqual(sliceByDuration(segs, 16).map((s) => s.seq), [4]);
+  // no range = everything
+  assert.deepEqual(sliceByDuration(segs).map((s) => s.seq), [0, 1, 2, 3, 4]);
+});
+
+test("sliceByDuration: rejects bad ranges", () => {
+  const segs = [{ url: "s0", seq: 0, duration: 4 }];
+  assert.throws(() => sliceByDuration(segs, 4, 4), /must be smaller/);
+  // zero-length playlist content with a positive window
+  assert.throws(() => sliceByDuration([{ url: "s0", seq: 0 }], 0, 5), /at or before the start/);
+  // segments without EXTINF durations cannot be sliced
+  assert.throws(() => sliceByDuration([{ url: "s0", seq: 0 }], 2), /matched no segments/);
+});
+
+test("hls: --from/--to clips a VOD to the requested segments", async () => {
+  const dest = path.join(dir, "clip.ts");
+  await downloadHls(`${fx.base}/hls/high/index.m3u8`, dest, { ...base, concurrency: 2, from: 9, to: 15 });
+  assert.ok((await readFile(dest)).equals(Buffer.concat(fx.plainSegs.slice(2, 4))));
 });
 
 test("hls: subtitles — WebVTT segments concatenated into one .vtt with a single header", async () => {

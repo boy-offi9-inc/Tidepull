@@ -138,6 +138,36 @@ export interface HlsOpts extends DownloadOpts {
   maxSegments?: number;
   /** live only: playlist refresh interval in ms (default: half the target duration, clamped 1-10s) */
   refreshMs?: number;
+  /** VOD only: start of the time range to clip, in seconds (see sliceByDuration) */
+  from?: number;
+  /** VOD only: end of the time range to clip, in seconds (see sliceByDuration) */
+  to?: number;
+}
+
+/**
+ * Selects the segments overlapping [from, to) by cumulative EXTINF duration.
+ * Whole segments only: a segment is included when `segStart < to && segEnd > from`,
+ * so the clip may start or end slightly outside the requested window. Cuts inside
+ * a segment need ffmpeg re-encoding and stay out of scope.
+ */
+export function sliceByDuration(segments: Array<SegmentRef & { duration?: number }>, from = 0, to = Infinity): SegmentRef[] {
+  if (from >= to) throw new TidepullError(`--from (${from}) must be smaller than --to (${to})`);
+  const out: SegmentRef[] = [];
+  let start = 0;
+  for (const s of segments) {
+    const dur = s.duration || 0;
+    if (start < to && start + dur > from) out.push(s);
+    start += dur;
+    if (start >= to) break;
+  }
+  if (!out.length) {
+    throw new TidepullError(
+      from > 0
+        ? `--from/--to matched no segments (no EXTINF durations, or [${from}, ${to})s is outside the playlist)`
+        : `--to (${to})s is at or before the start of the playlist`,
+    );
+  }
+  return out;
 }
 
 /** Opened `<dest>.part` stream plus promise-returning write/finish helpers (VOD + live recording). */
@@ -242,16 +272,20 @@ export async function downloadSegments(segments: SegmentRef[], dest: string, o: 
   return { ext };
 }
 
-/** HLS VOD: parse the media playlist, then hand the segments to the shared engine. */
+/** HLS VOD: parse the media playlist, clip the requested time range, hand the segments to the shared engine. */
 export async function downloadHls(url: string, dest: string, o: HlsOpts): Promise<{ ext: "ts" | "mp4" }> {
   const { text, finalUrl } = await o.http.text(url, { headers: o.headers, signal: o.signal });
   if (isMasterPlaylist(text)) throw new TidepullError("Expected a media playlist, got a master playlist");
   const media = parseMedia(text, finalUrl);
   if (!media.endList) {
+    if (o.from !== undefined || o.to !== undefined) throw new TidepullError("Time-range clipping (--from/--to) only works on VOD playlists");
     if (!o.live) throw new TidepullError("Live HLS streams are not supported yet; pass live: true to record them");
     return downloadHlsLive(url, dest, o);
   }
-  return downloadSegments(media.segments, dest, o);
+  const segments = o.from !== undefined || o.to !== undefined
+    ? sliceByDuration(media.segments, o.from ?? 0, o.to ?? Infinity)
+    : media.segments;
+  return downloadSegments(segments, dest, o);
 }
 
 export interface LiveResult {

@@ -123,6 +123,14 @@ test("hls: a live playlist still refuses without live:true, records with it", as
   );
 });
 
+test("hls: --from/--to is refused for live playlists", async () => {
+  refreshes = 0;
+  await assert.rejects(
+    downloadHls(`${base}/live.m3u8`, path.join(dir, "liveclip.ts"), { http, onProgress: () => {}, concurrency: 4, from: 0, to: 4 }),
+    /only works on VOD/,
+  );
+});
+
 test("live: aborting mid-recording keeps what was captured", async () => {
   refreshes = 0;
   const dest = path.join(dir, "live4.ts");
