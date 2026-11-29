@@ -66,6 +66,9 @@ Config:
 Network:
       --limit-rate RATE      Maximum download speed per file, e.g. 500K or 1.5M
       --write-subs           Download subtitle tracks (HLS SUBTITLES renditions) as .vtt next to the media
+      --live                 Record live HLS streams (stops when the stream ends or on Ctrl-C, keeping what was captured)
+      --max-duration SEC     Live recording: stop after SEC seconds of media
+      --max-segments N       Live recording: stop after N segments
       --cookies FILE         Send cookies from a Netscape cookies.txt file, only to the hosts they belong to
   -N, --concurrent-fragments N   HLS segments fetched in parallel (default: 4)
   -R, --retries N                Retries per request (default: 3)
@@ -170,6 +173,9 @@ export async function main(argv: string[]): Promise<number> {
         "download-archive": { type: "string" },
         "limit-rate": { type: "string" },
         "write-subs": { type: "boolean" },
+        live: { type: "boolean" },
+        "max-duration": { type: "string" },
+        "max-segments": { type: "string" },
         cookies: { type: "string" },
         "config-location": { type: "string" },
         "no-config": { type: "boolean" },
@@ -297,6 +303,9 @@ export async function main(argv: string[]): Promise<number> {
     headers,
     limitRate,
     writeSubs: !!values["write-subs"],
+    live: !!values.live,
+    maxDuration: values["max-duration"] ? num(values["max-duration"], 0) || undefined : undefined,
+    maxSegments: values["max-segments"] ? num(values["max-segments"], 0) || undefined : undefined,
   };
   for (const k of Object.keys(opts) as Array<keyof typeof opts>) if (opts[k] === undefined) delete opts[k];
 

@@ -37,6 +37,12 @@ export interface DownloadOptions {
   fields?: Record<string, string | number>;
   /** download available subtitle tracks next to the media file (`.lang.vtt`) */
   writeSubs?: boolean;
+  /** record live HLS streams (playlist refresh + append) instead of refusing them */
+  live?: boolean;
+  /** live only: stop recording after this many seconds */
+  maxDuration?: number;
+  /** live only: stop recording after this many segments */
+  maxSegments?: number;
 }
 
 export const isPlaylist = (x: Info | Playlist): x is Playlist => (x as Playlist).kind === "playlist";
@@ -136,7 +142,7 @@ export async function downloadInfo(info: Info, opts: DownloadOptions, ctx: Ctx):
     const limiter = opts.limitRate ? new RateLimiter(opts.limitRate) : undefined;
     const common = { http: ctx.http, headers: { ...f.http_headers, ...opts.headers }, signal: ctx.signal, limiter, onProgress };
     let ext = f.ext;
-    if (f.protocol === "hls") ({ ext } = await downloadHls(f.url, dest, { ...common, concurrency: opts.concurrency }));
+    if (f.protocol === "hls") ({ ext } = await downloadHls(f.url, dest, { ...common, concurrency: opts.concurrency, live: opts.live, maxDuration: opts.maxDuration, maxSegments: opts.maxSegments }));
     else if (f.protocol === "dash") ({ ext } = await downloadDash(f, dest, { ...common, concurrency: opts.concurrency }));
     else await downloadHttp(f.url, dest, { ...common, resume: opts.resume });
     const seconds = (Date.now() - t0) / 1000;
