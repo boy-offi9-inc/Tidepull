@@ -1,4 +1,6 @@
-// Footprint check: bytes of JS reachable from an entry file (what a consumer actually loads), raw + gzip.
+// Footprint check: bytes of JS statically reachable from an entry file (what a consumer loads on plain import).
+// Lazy chunks (dynamic import()) are separate loads, not part of the static footprint, so the walker
+// follows only static imports (`from "...") — dynamic `import("...")` is deliberately not followed.
 // usage: node scripts/size.mjs dist/index.js [--budget=KB]
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -12,7 +14,7 @@ const walk = (file) => {
   if (seen.has(file)) return;
   const src = readFileSync(file, "utf8");
   seen.set(file, src);
-  for (const m of src.matchAll(/(?:from|import)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/g)) walk(path.resolve(path.dirname(file), m[1]));
+  for (const m of src.matchAll(/\bfrom\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/g)) walk(path.resolve(path.dirname(file), m[1]));
 };
 walk(entry);
 const all = [...seen.values()].join("\n");

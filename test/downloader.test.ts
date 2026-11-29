@@ -3,7 +3,8 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { RateLimiter, downloadHls, downloadHlsSubtitles, downloadHttp } from "../src/core/downloader.ts";
+import { RateLimiter, downloadHls, downloadHttp } from "../src/core/downloader.ts";
+import { downloadHlsSubtitles } from "../src/core/subtitles.ts";
 import { Http } from "../src/core/http.ts";
 import { startFixture, waitFor, type Fixture } from "./fixture.ts";
 

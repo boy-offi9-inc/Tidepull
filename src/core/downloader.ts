@@ -140,6 +140,14 @@ export interface HlsOpts extends DownloadOpts {
   refreshMs?: number;
 }
 
+/** Opened `<dest>.part` stream plus promise-returning write/finish helpers (VOD + live recording). */
+function partWriter(dest: string) {
+  const out = createWriteStream(`${dest}.part`);
+  const write = (b: Buffer) => new Promise<void>((res, rej) => out.write(b, (e) => (e ? rej(e) : res())));
+  const finish = () => new Promise<void>((res, rej) => out.end((e?: Error | null) => (e ? rej(e) : res())));
+  return { out, write, finish };
+}
+
 /** Shared per-download segment fetch/decrypt closures (VOD + live recording). */
 export function makeSegmentFetcher(o: HlsOpts) {
   const keyCache = new Map<string, Promise<Buffer>>();
@@ -192,9 +200,7 @@ export function makeSegmentFetcher(o: HlsOpts) {
 export async function downloadSegments(segments: SegmentRef[], dest: string, o: HlsOpts): Promise<{ ext: "ts" | "mp4" }> {
   if (!segments.length) throw new TidepullError("No segments to download");
   const { fetchBuf, fetchSeg } = makeSegmentFetcher(o);
-  const part = dest + ".part";
-  const out = createWriteStream(part);
-  const write = (b: Buffer) => new Promise<void>((res, rej) => out.write(b, (e) => (e ? rej(e) : res())));
+  const { out, write, finish } = partWriter(dest);
   const n = segments.length;
   const inflight: Array<Promise<Buffer> | undefined> = new Array(n);
   const start = (i: number) => {
@@ -226,13 +232,13 @@ export async function downloadSegments(segments: SegmentRef[], dest: string, o: 
       if (next < n) start(next++);
       o.onProgress({ downloaded: bytes, total: Math.round((bytes / (i + 1)) * n), estimated: i + 1 < n });
     }
-    await new Promise<void>((res, rej) => out.end((e?: Error | null) => (e ? rej(e) : res())));
+    await finish();
   } catch (e) {
     out.destroy();
-    await rm(part, { force: true });
+    await rm(`${dest}.part`, { force: true });
     throw e;
   }
-  await rename(part, dest);
+  await rename(`${dest}.part`, dest);
   return { ext };
 }
 
@@ -277,10 +283,7 @@ export async function downloadHlsLive(url: string, dest: string, o: HlsOpts): Pr
   }
 
   const { fetchBuf, fetchSeg } = makeSegmentFetcher(o);
-  const part = dest + ".part";
-  const out = createWriteStream(part);
-  const write = (b: Buffer) => new Promise<void>((res, rej) => out.write(b, (e) => (e ? rej(e) : res())));
-  const done = () => new Promise<void>((res, rej) => out.end((e?: Error | null) => (e ? rej(e) : res())));
+  const { out, write, finish } = partWriter(dest);
 
   let lastSeq = -1; // media sequence of the last written segment (dedupes across refreshes)
   let lastMap: string | undefined;
@@ -321,19 +324,19 @@ export async function downloadHlsLive(url: string, dest: string, o: HlsOpts): Pr
       const next = await o.http.text(url, { headers: o.headers, signal: o.signal });
       current = parseMedia(next.text, next.finalUrl);
     }
-    await done();
+    await finish();
   } catch (e) {
     if (o.signal?.aborted) {
       // graceful stop: keep what was recorded so far
-      try { await done(); } catch { /* already closed or mid-write; flush what we have */ }
-      await rename(part, dest);
+      try { await finish(); } catch { /* already closed or mid-write; flush what we have */ }
+      await rename(`${dest}.part`, dest);
       return { ext, segments: count, duration, bytes };
     }
     out.destroy();
-    await rm(part, { force: true });
+    await rm(`${dest}.part`, { force: true });
     throw e;
   }
-  await rename(part, dest);
+  await rename(`${dest}.part`, dest);
   return { ext, segments: count, duration, bytes };
 }
 
@@ -341,48 +344,4 @@ export async function downloadHlsLive(url: string, dest: string, o: HlsOpts): Pr
 export function downloadDash(f: { init?: string; fragments?: string[] }, dest: string, o: HlsOpts): Promise<{ ext: "ts" | "mp4" }> {
   if (!f.fragments?.length) throw new TidepullError("DASH format has no fragments");
   return downloadSegments(f.fragments.map((url, seq) => ({ url, seq, map: f.init })), dest, o);
-}
-
-/** HLS subtitles: download a WebVTT segment playlist and concatenate it into one .vtt file. */
-export async function downloadHlsSubtitles(url: string, dest: string, o: HlsOpts): Promise<void> {
-  const { text, finalUrl } = await o.http.text(url, { headers: o.headers, signal: o.signal });
-  if (isMasterPlaylist(text)) throw new TidepullError("Expected a subtitle media playlist, got a master playlist");
-  const media = parseMedia(text, finalUrl);
-  if (!media.endList) throw new TidepullError("Live subtitle streams are not supported yet");
-
-  const part = dest + ".part";
-  const out = createWriteStream(part);
-  const write = (s: string) => new Promise<void>((res, rej) => out.write(s, (e) => (e ? rej(e) : res())));
-  try {
-    let header = "";
-    let lastMap: string | undefined;
-    for (const seg of media.segments) {
-      if (seg.map && seg.map !== lastMap) {
-        // fMP4 subtitle (imedia): not plain WebVTT; refuse rather than write a broken file
-        out.destroy();
-        await rm(part, { force: true });
-        throw new TidepullError("fMP4 subtitle tracks (EXT-X-MAP) are not supported yet; only WebVTT segment playlists are");
-      }
-      const r = await o.http.request(seg.url, { headers: o.headers, signal: o.signal });
-      if (!r.ok) {
-        await r.body?.cancel();
-        throw new TidepullError(`HTTP ${r.status} for subtitle segment ${seg.url}`);
-      }
-      const body = await r.text();
-      if (!header) {
-        // keep the header (WEBVTT + X-TIMESTAMP-MAP) from the first segment
-        header = body.slice(0, body.indexOf("\n\n") + 1);
-        await write(header);
-      }
-      // strip each segment's own header; keep cues
-      const cues = body.startsWith("WEBVTT") ? body.slice(body.indexOf("\n\n") + 2) : body;
-      await write(cues.endsWith("\n") ? cues : cues + "\n");
-    }
-    await new Promise<void>((res, rej) => out.end((e?: Error | null) => (e ? rej(e) : res())));
-  } catch (e) {
-    out.destroy();
-    await rm(part, { force: true });
-    throw e;
-  }
-  await rename(part, dest);
 }

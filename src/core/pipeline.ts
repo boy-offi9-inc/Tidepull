@@ -1,6 +1,6 @@
 import { mkdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import { downloadDash, downloadHls, downloadHlsSubtitles, downloadHttp, RateLimiter, type Progress } from "./downloader.ts";
+import { downloadDash, downloadHls, downloadHttp, RateLimiter, type Progress } from "./downloader.ts";
 import { TidepullError } from "./errors.ts";
 import { findFfmpeg, mergeStreams, remux, extractAudio } from "./ffmpeg.ts";
 import { Meter } from "./meter.ts";
@@ -197,6 +197,8 @@ export async function downloadInfo(info: Info, opts: DownloadOptions, ctx: Ctx):
     target = out;
   }
   if (opts.writeSubs && info.subtitles?.length) {
+    // lazy chunk: only pulled in when subtitles are actually requested
+    const { downloadHlsSubtitles } = await import("./subtitles.ts");
     const stemBase = target.slice(0, target.length - path.extname(target).length);
     for (const sub of info.subtitles) {
       const dest = `${stemBase}.${sub.lang.replace(/\W+/g, "_")}.vtt`;
