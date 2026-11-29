@@ -111,10 +111,6 @@ export async function downloadHttp(url: string, dest: string, o: DownloadOpts & 
   await rename(part, dest);
 }
 
-export interface HlsOpts extends DownloadOpts {
-  concurrency: number;
-}
-
 /** A fragment to fetch. HLS segments and DASH fragments both reduce to this. */
 export interface SegmentRef {
   url: string;
@@ -307,6 +303,7 @@ export interface LiveResult {
  * stop: the bytes already recorded are finalized, not deleted.
  */
 export async function downloadHlsLive(url: string, dest: string, o: HlsOpts): Promise<LiveResult> {
+  if (o.from !== undefined || o.to !== undefined) throw new TidepullError("Time-range clipping (--from/--to) only works on VOD playlists");
   const first = await o.http.text(url, { headers: o.headers, signal: o.signal });
   if (isMasterPlaylist(first.text)) throw new TidepullError("Expected a media playlist, got a master playlist");
   let current = parseMedia(first.text, first.finalUrl);

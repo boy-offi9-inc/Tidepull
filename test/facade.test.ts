@@ -47,6 +47,12 @@ test("direct download resumes from .part with a Range request", async () => {
   assert.ok(fx.ranges.includes("bytes=300000-"), `ranges seen: ${fx.ranges.join(",")}`);
 });
 
+test("--from/--to on a non-HLS format is refused, not silently ignored", async () => {
+  const info = await extractInfo(`${fx.base}/media/clip.mp4`);
+  await assert.rejects(downloadInfo(info, { from: 2, to: 5 }), /only supported for HLS VOD/);
+  await assert.rejects(downloadInfo(info, { to: 5 }), /only supported for HLS VOD/);
+});
+
 test("generic: finds og:video + og:title", async () => {
   const info = await extractInfo(`${fx.base}/page.html`);
   assert.equal(info.extractor, "generic");

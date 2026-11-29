@@ -146,6 +146,10 @@ export async function downloadInfo(info: Info, opts: DownloadOptions, ctx: Ctx):
     const limiter = opts.limitRate ? new RateLimiter(opts.limitRate) : undefined;
     const common = { http: ctx.http, headers: { ...f.http_headers, ...opts.headers }, signal: ctx.signal, limiter, onProgress };
     let ext = f.ext;
+    if (opts.from !== undefined || opts.to !== undefined) {
+      // a silent full download would be worse than an error
+      if (f.protocol !== "hls") throw new TidepullError(`Time-range clipping (--from/--to) is only supported for HLS VOD downloads, not ${f.protocol}`);
+    }
     if (f.protocol === "hls") ({ ext } = await downloadHls(f.url, dest, { ...common, concurrency: opts.concurrency, live: opts.live, maxDuration: opts.maxDuration, maxSegments: opts.maxSegments, from: opts.from, to: opts.to }));
     else if (f.protocol === "dash") ({ ext } = await downloadDash(f, dest, { ...common, concurrency: opts.concurrency }));
     else await downloadHttp(f.url, dest, { ...common, resume: opts.resume });

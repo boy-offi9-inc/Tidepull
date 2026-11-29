@@ -129,6 +129,12 @@ test("hls: --from/--to is refused for live playlists", async () => {
     downloadHls(`${base}/live.m3u8`, path.join(dir, "liveclip.ts"), { http, onProgress: () => {}, concurrency: 4, from: 0, to: 4 }),
     /only works on VOD/,
   );
+  // the API surface too: downloadHlsLive cannot smuggle a range past the VOD guard
+  refreshes = 0;
+  await assert.rejects(
+    downloadHlsLive(`${base}/live.m3u8`, path.join(dir, "liveclip2.ts"), { http, onProgress: () => {}, concurrency: 4, to: 4 }),
+    /only works on VOD/,
+  );
 });
 
 test("live: aborting mid-recording keeps what was captured", async () => {
