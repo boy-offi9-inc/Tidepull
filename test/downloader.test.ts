@@ -160,6 +160,29 @@ test("hls: subtitles — WebVTT segments concatenated into one .vtt with a singl
   assert.ok(out.includes("Hello there") && out.includes("General Kenobi") && out.includes("Second part"), "cues from all segments in order");
 });
 
+test("hls: subtitles — fMP4 (WVTT) segments converted to one .vtt with absolute timestamps", async () => {
+  const dest = path.join(dir, "fmp4.vtt");
+  await downloadHlsSubtitles(`${fx.base}/hls/fmp4/subs.m3u8`, dest, { ...base, concurrency: 2 });
+  const out = await readFile(dest, "utf8");
+  assert.equal(out.match(/WEBVTT/g)?.length, 1, "exactly one header");
+  assert.ok(out.includes("00:00:01.000 --> 00:00:02.000\nHello from fMP4\n"), "first cue at its tfdt-derived time");
+  assert.ok(out.includes("00:00:03.000 --> 00:00:05.000\nSecond cue\n"), "second cue from the next segment's tfdt");
+});
+
+test("hls: subtitles — fMP4 init without a wvtt sample entry is refused", async () => {
+  await assert.rejects(
+    downloadHlsSubtitles(`${fx.base}/hls/fmp4/notsub.m3u8`, path.join(dir, "bogus.vtt"), { ...base, concurrency: 1 }),
+    /not a subtitle track/,
+  );
+});
+
+test("hls: subtitles — fMP4 trun without per-sample sizes is refused", async () => {
+  await assert.rejects(
+    downloadHlsSubtitles(`${fx.base}/hls/fmp4/bad.m3u8`, path.join(dir, "bad.vtt"), { ...base, concurrency: 1 }),
+    /lacks per-sample/,
+  );
+});
+
 test("hls: subtitles — live playlist refused", async () => {
   // a playlist without EXT-X-ENDLIST: the fixture does not serve one; use a bad master instead
   await assert.rejects(

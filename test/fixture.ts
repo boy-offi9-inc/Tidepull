@@ -20,6 +20,75 @@ const enc = (data: Buffer, key: Buffer, iv: Buffer) => {
   return Buffer.concat([c.update(data), c.final()]);
 };
 
+/* ---- minimal hand-built fMP4 subtitle boxes (WVTT) ---- */
+
+const mp4box = (type: string, ...payload: Buffer[]): Buffer => {
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(8 + payload.reduce((a, p) => a + p.length, 0), 0);
+  head.write(type, 4, "ascii");
+  return Buffer.concat([head, ...payload]);
+};
+const fullbox = (type: string, version: number, flags: number, body: Buffer): Buffer =>
+  mp4box(type, Buffer.from([version, (flags >> 16) & 0xff, (flags >> 8) & 0xff, flags & 0xff]), body);
+const u32b = (n: number): Buffer => {
+  const b = Buffer.alloc(4);
+  b.writeUInt32BE(n);
+  return b;
+};
+
+/** init segment: moov > trak > mdia > mdhd(timescale=1000) + minf > stbl > stsd > wvtt */
+const fmp4Init = (): Buffer =>
+  mp4box(
+    "moov",
+    mp4box(
+      "trak",
+      mp4box(
+        "mdia",
+        fullbox("mdhd", 0, 0, Buffer.concat([Buffer.alloc(8), u32b(1000), Buffer.alloc(8)])),
+        mp4box(
+          "minf",
+          mp4box(
+            "stbl",
+            fullbox("stsd", 0, 0, Buffer.concat([u32b(1), mp4box("wvtt", Buffer.alloc(12))])),
+          ),
+        ),
+      ),
+    ),
+  );
+
+/** init segment with a non-subtitle sample entry (no wvtt anywhere). */
+const fmp4InitNoWvtt = (): Buffer =>
+  mp4box("moov",
+    mp4box("trak",
+      mp4box("mdia",
+        fullbox("mdhd", 0, 0, Buffer.concat([Buffer.alloc(8), u32b(1000), Buffer.alloc(8)])),
+      ),
+    ),
+  );
+
+const fmp4Cue = (text: string): Buffer => mp4box("vttc", mp4box("payl", Buffer.from(text, "utf8")));
+const fmp4Vtte = (): Buffer => mp4box("vtte");
+
+/** media segment: moof(mfhd, traf(tfhd, tfdt, trun[durations+sizes])) + mdat(samples). */
+const fmp4Seg = (base: number, samples: Array<[number, Buffer]>, noSizeFlags = false): Buffer => {
+  const durations = samples.map((s) => s[0]);
+  const bodies = samples.map((s) => s[1]);
+  const flags = noSizeFlags ? 0x000100 : 0x000300;
+  const trunBody = Buffer.concat([
+    u32b(samples.length),
+    ...durations.flatMap((d, i) => (noSizeFlags ? [u32b(d)] : [u32b(d), u32b(bodies[i].length)])),
+  ]);
+  return mp4box("moof",
+    fullbox("mfhd", 0, 0, u32b(base)),
+    mp4box("traf",
+      fullbox("tfhd", 0, 0, u32b(1)),
+      fullbox("tfdt", 0, 0, u32b(base)),
+      fullbox("trun", 0, flags, trunBody),
+    ),
+    mp4box("mdat", ...bodies),
+  );
+};
+
 export async function startFixture(): Promise<Fixture> {
   const file = randomBytes(1024 * 1024);
   const key = randomBytes(16);
@@ -124,6 +193,17 @@ high/index.m3u8
     if (p === "/hls/subs/en-1.vtt") return send(res, 200, sub1, "text/vtt");
     if (p === "/hls/subs/en-2.vtt") return send(res, 200, "WEBVTT\n\n00:04.000 --> 00:06.000\nSecond part\n\n", "text/vtt");
     if (p === "/hls/subs/fr-1.vtt") return send(res, 200, sub2, "text/vtt");
+    if (p === "/hls/fmp4/subs.m3u8" || p === "/hls/fmp4/notsub.m3u8" || p === "/hls/fmp4/bad.m3u8") {
+      const map = p.endsWith("notsub.m3u8") ? "bogus-init.mp4" : "init.mp4";
+      const segs = p.endsWith("notsub.m3u8") ? ["m1.m4s"] : p.endsWith("bad.m3u8") ? ["m-bad.m4s"] : ["m1.m4s", "m2.m4s"];
+      const pl = `#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MAP:URI="${map}"\n${segs.map((s) => `#EXTINF:2.0,\n${s}`).join("\n")}\n#EXT-X-ENDLIST\n`;
+      return send(res, 200, pl, "application/vnd.apple.mpegurl");
+    }
+    if (p === "/hls/fmp4/init.mp4") return send(res, 200, fmp4Init());
+    if (p === "/hls/fmp4/bogus-init.mp4") return send(res, 200, fmp4InitNoWvtt());
+    if (p === "/hls/fmp4/m1.m4s") return send(res, 200, fmp4Seg(1000, [[1000, fmp4Cue("Hello from fMP4")], [1000, fmp4Vtte()]]));
+    if (p === "/hls/fmp4/m2.m4s") return send(res, 200, fmp4Seg(3000, [[2000, fmp4Cue("Second cue")], [1000, fmp4Vtte()]]));
+    if (p === "/hls/fmp4/m-bad.m4s") return send(res, 200, fmp4Seg(1000, [[1000, fmp4Cue("X")]], true));
     if (p === "/hls/br/index.m3u8") {
       // byte-range playlist: one shared resource "blob.bin" holding 3 segments back-to-back; first has an explicit offset
       const pl = `#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-BYTERANGE:20000@0\nb.ts\n#EXTINF:4.0,\n#EXT-X-BYTERANGE:20000\nb.ts\n#EXTINF:4.0,\n#EXT-X-BYTERANGE:20000\nb.ts\n#EXTINF:4.0,\n#EXT-X-ENDLIST\n`;
