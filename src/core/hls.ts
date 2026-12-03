@@ -132,6 +132,8 @@ export function parseMedia(text: string, base: string): HlsMedia {
       if (a.METHOD === "NONE") key = undefined;
       else if (a.METHOD === "AES-128" && a.URI) {
         key = { method: "AES-128", uri: new URL(a.URI, base).href, iv: a.IV ? parseIv(a.IV) : undefined };
+      } else if (a.METHOD === "SAMPLE-AES") {
+        throw new TidepullError("SAMPLE-AES is not supported (sample-level encryption needs per-sample IV/packet parsing; only full-segment AES-128 works)");
       } else throw new TidepullError(`Unsupported HLS encryption: ${a.METHOD}`);
     } else if (line.startsWith("#EXT-X-MAP:")) {
       const a = parseAttributes(val(line));

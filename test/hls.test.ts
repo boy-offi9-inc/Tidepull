@@ -22,7 +22,8 @@ test("hls: attributes, master, media", () => {
   assert.equal(media.segments[0].key?.uri, "https://h.test/p/k");
   assert.equal(media.segments[1].key, undefined);
   assert.equal(media.segments[0].map, "https://h.test/p/init.mp4");
-  assert.throws(() => parseMedia("#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"k\"\n#EXTINF:1,\na.ts\n", "https://h.test/"), /Unsupported HLS encryption/);
+  assert.throws(() => parseMedia('#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI="k"\n#EXTINF:1,\na.ts\n', "https://h.test/"), /SAMPLE-AES is not supported/);
+  assert.throws(() => parseMedia('#EXTM3U\n#EXT-X-KEY:METHOD=AES-256,URI="k"\n#EXTINF:1,\na.ts\n', "https://h.test/"), /Unsupported HLS encryption/);
 });
 
 test("hls: byte-range parsing — explicit offset, implicit continuation, map range", () => {
