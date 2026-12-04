@@ -7,23 +7,21 @@ function termWidth(): number {
   return process.stdout.columns ?? 80;
 }
 
-/* figlet "speed": the wide wordmark (49 columns). */
+/** figlet "speed", "TidePull": the wide wordmark (51 columns). */
 const ART_WIDE = [
-  "___________________                   ___________",
-  "__  /___(_)_____  /________________  ____  /__  /",
-  "_  __/_  /_  __  /_  _ \\__  __ \\  / / /_  /__  / ",
-  "/ /_ _  / / /_/ / /  __/_  /_/ / /_/ /_  / _  /  ",
-  "\\__/ /_/  \\__,_/  \\___/_  .___/\\__,_/ /_/  /_/   ",
-  "                       /_/                       ",
+  "_____________________    ________       ___________",
+  "___  __/__(_)_____  /_______  __ \\___  ____  /__  /",
+  "__  /  __  /_  __  /_  _ \\_  /_/ /  / / /_  /__  / ",
+  "_  /   _  / / /_/ / /  __/  ____// /_/ /_  / _  /  ",
+  "/_/    /_/  \\__,_/  \\___//_/     \\__,_/ /_/  /_/   ",
 ];
 
-/* figlet "smslant": the compact wordmark (31 columns). */
+/** figlet "smslant", "TidePull": the compact wordmark (32 columns). */
 const ART_MID = [
-  "  __  _    __              ____",
-  " / /_(_)__/ /__ ___  __ __/ / /",
-  "/ __/ / _  / -_) _ \\/ // / / / ",
-  "\\__/_/\\_,_/\\__/ .__/\\_,_/_/_/  ",
-  "             /_/               ",
+  " _______    __    ___       ____",
+  "/_  __(_)__/ /__ / _ \\__ __/ / /",
+  " / / / / _  / -_) ___/ // / / / ",
+  "/_/ /_/\\_,_/\\__/_/   \\_,_/_/_/  ",
 ];
 
 /** Quick-start commands shown under the art. [command, description] */
@@ -108,7 +106,7 @@ export function renderBanner(version: string, theme: Theme, color = true, plugin
   }
 
   // Narrow tier: title line only, plus the shortest possible hint.
-  const title = `tidepull v${version}`;
+  const title = `TidePull v${version}`;
   return [accent(title), dim("see --help")].join("\n");
 }
 

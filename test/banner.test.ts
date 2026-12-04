@@ -37,7 +37,7 @@ test("medium banner: compact wordmark + a single command hint", () => {
 test("narrow banner: title + help hint only", () => {
   for (const w of [10, 20, 31]) {
     const out = bare(renderBanner("0.13.0", THEMES.tide, true, [], w));
-    assert.match(out, /tidepull v0\.13\.0/);
+    assert.match(out, /TidePull v0\.13\.0/);
     assert.match(out, /--help/);
     for (const line of out.split("\n")) assert.ok(line.length <= Math.max(w, 20), `line too wide: ${line}`);
   }
