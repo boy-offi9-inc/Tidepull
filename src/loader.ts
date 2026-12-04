@@ -57,11 +57,22 @@ function ensureModuleType(dir: string): void {
 /** Each path may be a plugin file, or a directory of plugin files and/or `<name>/index.*` folders (not recursive). */
 export async function loadPlugins(paths: string[]): Promise<TidepullPlugin[]> {
   const out: TidepullPlugin[] = [];
+  const seen = new Map<string, string>(); // plugin name → source file (first wins)
+  const warn = (msg: string) => { try { process.stderr.write(`WARNING: ${msg}\n`); } catch { /* non-TTY crash guard */ } };
+  const keep = (p: TidepullPlugin, file: string) => {
+    const prev = seen.get(p.name);
+    if (prev !== undefined) {
+      warn(`duplicate plugin "${p.name}": ${file} ignored — already loaded from ${prev} (remove one of the two files)`);
+      return;
+    }
+    seen.set(p.name, file);
+    out.push(p);
+  };
   for (const p of paths) {
     const s = await stat(p).catch(() => undefined);
     if (!s) throw new TidepullError(`Plugin path not found: ${p}`);
     if (s.isFile()) {
-      out.push(await loadPlugin(p));
+      keep(await loadPlugin(p), p);
       continue;
     }
     ensureModuleType(p);
@@ -69,10 +80,10 @@ export async function loadPlugins(paths: string[]): Promise<TidepullPlugin[]> {
       if (name.startsWith("_") || name.startsWith(".") || name.endsWith(".d.ts") || name === "package.json") continue;
       const full = path.join(p, name);
       const fs = await stat(full);
-      if (fs.isFile() && FILE_RE.test(name)) out.push(await loadPlugin(full));
+      if (fs.isFile() && FILE_RE.test(name)) keep(await loadPlugin(full), full);
       else if (fs.isDirectory()) {
         const idx = (await readdir(full)).find((f) => INDEX_RE.test(f));
-        if (idx) out.push(await loadPlugin(path.join(full, idx)));
+        if (idx) keep(await loadPlugin(path.join(full, idx)), path.join(full, idx));
       }
     }
   }
