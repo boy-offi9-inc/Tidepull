@@ -92,6 +92,7 @@ Network:
       --to SEC               VOD HLS only: stop at SEC seconds into the media (whole segments)
       --cookies FILE         Send cookies from a Netscape cookies.txt file, only to the hosts they belong to
   -N, --concurrent-fragments N   HLS segments fetched in parallel (default: 4)
+      --parallel N           Download N playlist / multi-URL items concurrently (default: 1, max 16)
   -R, --retries N                Retries per request (default: 3)
       --header "Name: value"     Extra request header (repeatable). Secret-looking headers (Authorization,
                                  Cookie, tokens...) are sent only to the URL's own origin...
@@ -193,6 +194,7 @@ export async function main(argv: string[]): Promise<number> {
         "batch-file": { type: "string", short: "a" },
         "download-archive": { type: "string" },
         "limit-rate": { type: "string" },
+        "parallel": { type: "string" },
         "write-subs": { type: "boolean" },
         live: { type: "boolean" },
         "max-duration": { type: "string" },
@@ -348,12 +350,20 @@ export async function main(argv: string[]): Promise<number> {
     return 2;
   }
 
+  // --parallel N: download N playlist / multi-URL items concurrently.
+  const parallelRaw = values.parallel === undefined ? undefined : Number(values.parallel);
+  if (parallelRaw !== undefined && (!Number.isInteger(parallelRaw) || parallelRaw < 1 || parallelRaw > 16)) {
+    log.error("--parallel must be an integer between 1 and 16");
+    return 2;
+  }
+  const parallel = parallelRaw ?? 1;
+
   const tp = createTidepull({
     http: { headers, headerHosts: values["header-host"] ?? [], userAgent: values["user-agent"], retries: num(values.retries, 3), cookies },
     plugins: [...plugins, dash, feeds],
     ffmpeg: values["ffmpeg-location"],
   });
-  tp.on(values["progress-json"] ? jsonRenderer() : humanRenderer(log, { progress: !values["no-progress"] && !values.quiet, theme }));
+  tp.on(values["progress-json"] ? jsonRenderer() : humanRenderer(log, { progress: !values["no-progress"] && !values.quiet && parallel === 1, theme }));
   for (const p of plugins) log.debug(`Loaded plugin "${p.name}" (${p.extractors?.length ?? 0} extractor(s))`);
 
   if (values["list-extractors"]) {
@@ -449,16 +459,42 @@ export async function main(argv: string[]): Promise<number> {
           }
           continue;
         }
-        for await (const item of resolveItems(tp, resolved, { signal: ctl.signal, items: values["playlist-items"] })) {
+        // Worker pool over the item stream: N downloads in flight (N=1 →
+        // same sequential behavior as before). Extraction stays sequential
+        // so extractors aren't hammered; only the downloads run in parallel.
+        const items = resolveItems(tp, resolved, { signal: ctl.signal, items: values["playlist-items"] });
+        const iter = items[Symbol.asyncIterator]();
+        let exhausted = false;
+        let aborted = false;
+        let iterError: unknown;
+        const nextItem = async () => {
+          if (exhausted) return undefined;
+          const r = await iter.next();
+          if (r.done) { exhausted = true; return undefined; }
+          return r.value;
+        };
+        const runItem = async (item: Awaited<ReturnType<typeof iter.next>>["value"]) => {
           stopSpin();
           try {
             if (item.error) throw item.error;
             await handle(item.info as Info, playlistFields(item));
           } catch (e) {
-            if (ctl.signal.aborted) throw e;
+            if (ctl.signal.aborted) { aborted = true; return; }
             report(e, item.entry?.url ?? url);
           }
-        }
+        };
+        await Promise.all(
+          Array.from({ length: parallel }, async () => {
+            for (;;) {
+              let item: Awaited<ReturnType<typeof nextItem>>;
+              try { item = await nextItem(); } catch (e) { iterError ??= e; return; } // rethrown below so spec/resolve errors keep their exit code
+              if (item === undefined) return;
+              await runItem(item);
+            }
+          }),
+        );
+        if (iterError) throw iterError;
+        if (aborted || ctl.signal.aborted) throw new TidepullError("interrupted", 130);
       } catch (e) {
         stopSpin();
         if (ctl.signal.aborted) {

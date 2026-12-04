@@ -180,3 +180,32 @@ test("cli: --download-archive works per playlist item, and --progress-json repor
   const types = ev.stdout.trim().split("\n").map((l) => JSON.parse(l).type);
   assert.ok(types.includes("playlist") && types.includes("item") && types.at(-1) === "done");
 });
+
+test("cli: --parallel downloads playlist items concurrently; validation and partial failure", async () => {
+  const feed = `${fx.base}/feed.xml`;
+  const out = path.join(dir, "par1");
+  const r = await run("-q", "--parallel", "3", "-P", out, "-w", feed);
+  assert.equal(r.status, 0);
+  const names = (await import("node:fs")).readdirSync(out);
+  assert.ok(names.some((n: string) => n.includes("Episode one")));
+  assert.ok(names.some((n: string) => n.includes("Episode two")));
+  assert.ok(names.some((n: string) => n.includes("three")));
+
+  // parallel=1 must behave identically (sequential path through the same pool)
+  const out2 = path.join(dir, "par2");
+  assert.equal((await run("-q", "--parallel", "1", "-P", out2, "-w", feed)).status, 0);
+  assert.ok(existsSync(path.join(out2, "01 - Episode one.mp3")));
+
+  // broken feed: good items still land, exit code stays non-zero
+  const out3 = path.join(dir, "par3");
+  const br = await run("-q", "--parallel", "2", "-P", out3, "-w", `${fx.base}/feed-broken.xml`);
+  assert.equal(br.status, 1);
+  assert.ok(existsSync(path.join(out3, "01 - Good one.mp3")));
+  assert.ok(existsSync(path.join(out3, "03 - Good two.mp3")));
+  assert.ok(!existsSync(path.join(out3, "02 - Gone.mp3")));
+
+  // validation: out of range / non-integer
+  assert.equal((await run("-q", "--parallel", "17", feed)).status, 2);
+  assert.equal((await run("-q", "--parallel", "0", feed)).status, 2);
+  assert.match((await run("-q", "--parallel", "abc", feed)).stderr, /between 1 and 16/);
+});
