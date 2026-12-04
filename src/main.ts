@@ -244,11 +244,6 @@ export async function main(argv: string[]): Promise<number> {
     log.error(errMsg(e));
     return e instanceof TidepullError ? e.exitCode : 1;
   }
-  if (!urls.length && !values["list-extractors"]) {
-    log.error("You must provide at least one URL. Try 'tidepull --help'.");
-    return 2;
-  }
-
   const headers: Record<string, string> = {};
   for (const h of values.header ?? []) {
     const i = h.indexOf(":");
@@ -273,11 +268,17 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   // Banner renders once, right before the first output it frames (or the
-  // usage error for a bare call). list-extractors keeps its stdout data-only.
+  // quick-start for a bare call). list-extractors keeps its stdout data-only.
   showBanner = interactiveStdout && !values["list-extractors"];
-  if (showBanner) {
-    const pluginNames = plugins.map((p) => p.name);
-    process.stderr.write(renderBanner(VERSION, theme, !values["no-color"] && shouldUseColor(), pluginNames) + "\n");
+  const bannerText = showBanner
+    ? renderBanner(VERSION, theme, !values["no-color"] && shouldUseColor(), plugins.map((p) => p.name)) + "\n"
+    : "";
+  if (bannerText) process.stderr.write(bannerText);
+
+  // A bare `tidepull` is the discovery path: banner + quick start, not a bare error.
+  if (!urls.length && !values["list-extractors"]) {
+    log.error("No URL given. Quick start: tidepull <url>   ('tidepull --help' for everything)");
+    return 2;
   }
 
   const tp = createTidepull({

@@ -1,7 +1,5 @@
 import type { Theme } from "./theme.ts";
 
-const GLYPH = "\u2b22"; // hex glyph, HexForge-family branding
-
 const visible = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "").length;
 
 /** Terminal width: TTY reports it; fall back to 80 when unknown. */
@@ -9,93 +7,109 @@ function termWidth(): number {
   return process.stdout.columns ?? 80;
 }
 
-/** Info column: dim key / bright value pairs, one per row. Values that would
- *  push the row past the box are compressed (plugin lists truncate with …). */
-function infoRows(version: string, theme: Theme, plain: boolean, plugins: string[], valueRoom: number): Array<[string, string]> {
-  const dim = (s: string) => (plain ? s : theme.dim + s + theme.reset);
-  const ok = (s: string) => (plain ? s : theme.success + s + theme.reset);
-  const tag = (s: string) => (plain ? s : theme.tag + s + theme.reset);
-  const fit = (s: string, plain_s: string): string => {
-    if (visible(plain_s) <= valueRoom) return s;
-    // Drop plugins from the tail until the row fits, then mark the cut.
-    if (plugins.length > 1 && plain_s === plugins.join(", ")) {
-      let names = plugins;
-      do {
-        names = names.slice(0, -1);
-        const body = names.join(", ") + ` +${plugins.length - names.length}`;
-        if (visible(body) <= valueRoom) return tag(body);
-      } while (names.length > 1);
-      // Even one name + count is too wide: hard-truncate with an ellipsis.
-      const one = plugins[0].slice(0, Math.max(1, valueRoom - 1)) + "\u2026";
-      return tag(one);
-    }
-    return s;
-  };
-  const rows: Array<[string, string]> = [
-    ["media downloader", ok(`v${version}`)],
-    ["stdout", ok("data only")],
-  ];
-  const pluginValue = plugins.length ? plugins.join(", ") : "";
-  if (plugins.length) {
-    rows.push(["plugins", fit(tag(pluginValue), pluginValue)]);
-  } else {
-    rows.push(["plugins", dim("none")]);
-  }
-  return rows;
+/* figlet "speed": the wide wordmark (49 columns). */
+const ART_WIDE = [
+  "___________________                   ___________",
+  "__  /___(_)_____  /________________  ____  /__  /",
+  "_  __/_  /_  __  /_  _ \\__  __ \\  / / /_  /__  / ",
+  "/ /_ _  / / /_/ / /  __/_  /_/ / /_/ /_  / _  /  ",
+  "\\__/ /_/  \\__,_/  \\___/_  .___/\\__,_/ /_/  /_/   ",
+  "                       /_/                       ",
+];
+
+/* figlet "smslant": the compact wordmark (31 columns). */
+const ART_MID = [
+  "  __  _    __              ____",
+  " / /_(_)__/ /__ ___  __ __/ / /",
+  "/ __/ / _  / -_) _ \\/ // / / / ",
+  "\\__/_/\\_,_/\\__/ .__/\\_,_/_/_/  ",
+  "             /_/               ",
+];
+
+/** Quick-start commands shown under the art. [command, description] */
+const COMMANDS: Array<[string, string]> = [
+  ["tidepull <url>", "pull best video + audio"],
+  ["tidepull -F <url>", "list available formats"],
+  ["tidepull -x <url>", "extract the audio track"],
+  ["tidepull --live <url>", "record a live stream"],
+];
+
+const CMD_PAD = 24; // command column width in the wide layout
+
+function pad(s: string, n: number): string {
+  return s + " ".repeat(Math.max(1, n - visible(s)));
 }
 
 /**
- * Launch banner: a dash-border box in the HexForge Gateway style —
- * `⬢ tidepull vX.Y.Z` in the top border, labeled stat rows inside, and
- * the listening/palette details as plain rows under it. Width-fitted to
- * the terminal; NO_COLOR / mono / non-color render fully plain.
+ * Launch banner: a wave-styled wordmark sized to the terminal, the version,
+ * loaded plugins, and a highlighted quick-start command block. Three tiers:
+ *
+ *   >= 54 cols  speed wordmark + tagline + plugins + command block
+ *   >= 32 cols  smslant wordmark + version + one command hint
+ *   <  32 cols  one-line `tidepull vX.Y.Z` + hint
+ *
+ * NO_COLOR / mono / non-color render fully plain (zero ANSI escapes).
  */
 export function renderBanner(version: string, theme: Theme, color = true, plugins: string[] = [], width?: number): string {
   const plain = !color || !!process.env.NO_COLOR || theme.name === "mono";
   const paint = (c: string, s: string) => (plain ? s : c + s + theme.reset);
   const accent = (s: string) => paint(theme.accent, s);
   const dim = (s: string) => paint(theme.dim, s);
-  // Narrower than the labeled rows can render → title-only box (the version
-  // rides the top border). 30 columns is the full-box minimum.
-  const w = Math.min(width ?? termWidth(), 60);
-  const inner = w - 2;
-  const LABEL = 17; // "media downloader" + gap
-  if (inner - 2 - LABEL < 10) {
-    // Title itself may not fit: compress to the glyphs' width budget.
-    const full = `${GLYPH} tidepull ${version}`;
-    const title = visible(full) > inner - 5
-      ? full.slice(0, Math.max(1, inner - 6)) + "\u2026"
-      : full;
-    const dash = "\u2500";
-    const fill = Math.max(1, inner - visible(title) - 4);
-    return [
-      accent("\u250c\u2500" + " ") + title + " " + accent(" " + dash.repeat(fill) + "\u2510"),
-      accent("\u2514" + dash.repeat(inner) + "\u2518"),
-    ].join("\n");
+  const ok = (s: string) => paint(theme.success, s);
+  const w = width ?? termWidth();
+
+  /** Command block: the tool name highlighted, args dim, description after. */
+  const commandBlock = (colWidth: number, rows: Array<[string, string]> = COMMANDS): string[] =>
+    rows.map(([cmd, desc]) => {
+      const space = cmd.indexOf(" ");
+      const name = space < 0 ? cmd : cmd.slice(0, space);
+      const rest = space < 0 ? "" : cmd.slice(space);
+      return "  " + accent(name) + pad(dim(rest), colWidth - visible(name)) + dim(desc);
+    });
+
+  // Plugin row: drop names from the tail until it fits the terminal, then
+  // hard-truncate with an ellipsis if even one name is too wide.
+  const PLUGIN_LABEL = "plugins: ";
+  let pluginValue = plugins.length ? plugins.join(", ") : "none";
+  // The plugin row shares the line with `vX.Y.Z` in the medium tier, so the
+  // room budget accounts for the version tag too.
+  const room = w - 2 - visible(`v${version}`) - 2 - PLUGIN_LABEL.length;
+  if (visible(pluginValue) > room) {
+    let names = plugins;
+    while (names.length > 1) {
+      names = names.slice(0, -1);
+      const body = names.join(", ") + ` +${plugins.length - names.length}`;
+      if (visible(body) <= room) { pluginValue = body; break; }
+    }
+    if (visible(pluginValue) > room) pluginValue = pluginValue.slice(0, Math.max(1, room - 1)) + "\u2026";
   }
-  const rows = infoRows(version, theme, plain, plugins, inner - 2 - LABEL);
+  const pluginLine = dim(PLUGIN_LABEL) + (plugins.length ? ok(pluginValue) : dim(pluginValue));
 
-  const lines: string[] = [];
-
-  // Top border with the title embedded: ┌── title ─────┐ (plain: +--+ style dashes).
-  const title = `${GLYPH} tidepull` + (plain ? ` v${version}` : ` ${paint(theme.dim, `v${version}`)}`);
-  const shownTitle = visible(title) > inner - 4 ? `${GLYPH} tidepull` : title;
-  const dash = "\u2500";
-  const fill = Math.max(1, inner - visible(shownTitle) - 4);
-  lines.push(
-    accent("\u250c\u2500" + " ") + shownTitle + " " + accent(" " + dash.repeat(fill) + "\u2510"),
-  );
-
-  // Stat rows inside the box.
-  for (const [key, value] of rows) {
-    const pad = Math.max(0, inner - 2 - LABEL - visible(value));
-    lines.push(accent("\u2502") + " " + dim(key.padEnd(LABEL)) + value + " ".repeat(pad) + " " + accent("\u2502"));
+  // Wide tier: full wordmark, tagline, plugins, command block.
+  if (w >= 54) {
+    const lines = ART_WIDE.map((l) => accent(l));
+    lines.push("");
+    lines.push("  " + dim("media downloader") + "  " + ok(`v${version}`));
+    lines.push("  " + pluginLine);
+    lines.push("");
+    lines.push(...commandBlock(CMD_PAD));
+    lines.push("");
+    lines.push("  " + dim("tidepull --help for everything else"));
+    return lines.join("\n");
   }
 
-  // Bottom border.
-  lines.push(accent("\u2514" + dash.repeat(inner) + "\u2518"));
+  // Medium tier: compact wordmark + version + a single command hint.
+  if (w >= 34) {
+    const lines = ART_MID.map((l) => accent(" " + l));
+    lines.push("");
+    lines.push("  " + ok(`v${version}`) + "  " + pluginLine);
+    lines.push("  " + accent("tidepull") + dim(" <url>  --help for more"));
+    return lines.join("\n");
+  }
 
-  return lines.join("\n");
+  // Narrow tier: title line only, plus the shortest possible hint.
+  const title = `tidepull v${version}`;
+  return [accent(title), dim("see --help")].join("\n");
 }
 
 /** Kept for compatibility with earlier callers/tests that imported it. */
