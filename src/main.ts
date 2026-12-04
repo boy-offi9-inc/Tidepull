@@ -3,6 +3,7 @@ import { DEFAULT_FORMAT, selectFormats } from "./core/selector.ts";
 import { TidepullError, errMsg } from "./core/errors.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { homedir } from "node:os";
 import type { DownloadOptions } from "./core/pipeline.ts";
 import { isPlaylist } from "./core/pipeline.ts";
 import type { Info, Playlist } from "./core/types.ts";
@@ -326,20 +327,24 @@ export async function main(argv: string[]): Promise<number> {
     } catch { /* never block a download on this */ }
   }
 
-  // A bare `tidepull` is the discovery path: banner + a helpful start panel.
+  // A bare `tidepull` is the discovery path: banner + one quiet status line.
   if (!urls.length && !values["list-extractors"]) {
     const plain = !log.color || theme.name === "mono";
     const paint = (c: string, s: string) => (plain ? s : c + s + theme.reset);
     const dim = (s: string) => paint(theme.dim, s);
     const ok = (s: string) => paint(theme.success, s);
     const ff = ffmpegProbe();
+    // Tilde-compress $HOME so mobile screens don't wrap on the plugins path.
+    const shortDir = defDir.startsWith(homedir())
+      ? `~${defDir.slice(homedir().length)}`
+      : defDir;
     process.stderr.write([
       "",
-      dim("environment") + "  " + ok(ff) + "  " + dim(`plugins dir: ${defDir}`) + `  ` + dim(`(${plugins.length} loaded)`),
-      dim("more") + "  " + dim("'tidepull --help' for every option  ·  github.com/boy-offi9-inc/Tidepull"),
+      dim(`${ok(ff)}  ·  ${plugins.length} plugin${plugins.length === 1 ? "" : "s"}  ·  ${shortDir}`),
       "",
     ].join("\n"));
-    log.error("No URL given. Quick start: tidepull <url>");
+    // A bare call isn't a failure — a dim hint, not a red ERROR.
+    process.stderr.write(dim("give it a URL:  tidepull <url>\n"));
     return 2;
   }
 
