@@ -1,0 +1,100 @@
+/**
+ * CLI-only plugin management: `tidepull plugin install|list|remove`.
+ * Explicit, user-triggered — Tidepull never installs or mutates plugins on
+ * its own (plugins execute with your privileges; updates stay notice-only).
+ * npm installs land in a staging dir (<pluginDir>/_packages) that the plugin
+ * loader skips (underscore-prefixed names), then the package's plugin entry
+ * file is copied into the plugin dir. Not part of the library entry point.
+ */
+import { spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { TidepullError, errMsg } from "./core/errors.ts";
+import { loadPlugin } from "./loader.ts";
+import type { TidepullPlugin } from "./plugins.ts";
+
+const NPM_TIMEOUT = 120_000;
+
+/** Resolve the file a package exposes as its plugin entry (package.json main / exports default). */
+export function pluginEntryFile(pkgDir: string): string {
+  const meta = JSON.parse(readFileSync(path.join(pkgDir, "package.json"), "utf8")) as {
+    main?: string; exports?: string | Record<string, unknown>;
+  };
+  let rel = meta.main;
+  if (!rel && meta.exports) {
+    const e = typeof meta.exports === "string" ? meta.exports : meta.exports["."];
+    rel = typeof e === "string" ? e : (e as { default?: string })?.default;
+  }
+  rel = rel ?? "index.js";
+  const direct = path.join(pkgDir, rel);
+  if (existsSync(direct) && statSync(direct).isFile()) return direct;
+  const ts = direct.replace(/\.(m?js|cjs)$/, ".ts");
+  if (existsSync(ts)) return ts;
+  throw new TidepullError(`Package has no plugin entry file (${rel} not found in ${pkgDir})`);
+}
+
+export function defaultStagingDir(pluginDir: string): string {
+  return path.join(pluginDir, "_packages");
+}
+
+/** Split "pkg" or "pkg@1.2.3" (also "@scope/pkg@1.2.3") into [name, spec]. */
+function splitPkgSpec(pkg: string): [string, string] {
+  const i = pkg.indexOf("@", 1); // first @ after the leading scope @ (if any)
+  return i > 0 ? [pkg.slice(0, i), pkg] : [pkg, pkg];
+}
+
+/** `tidepull plugin install <pkg>`: npm-install into staging, copy the entry file into the plugin dir. */
+export async function pluginInstall(pkg: string, pluginDir: string, log: { tag: (t: string, s: string) => void }, env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  if (!/^[@a-z0-9][\w./@-]*$/i.test(pkg)) throw new TidepullError(`Not a valid npm package name: "${pkg}"`);
+  const [name, spec] = splitPkgSpec(pkg);
+  if (!existsSync(pluginDir)) mkdirSync(pluginDir, { recursive: true });
+  const staging = defaultStagingDir(pluginDir);
+  const safe = name.replace(/[^\w@./-]/g, "_");
+  const pkgDir = path.join(staging, safe, "node_modules", name);
+  log.tag("plugin", `installing ${spec} via npm…`);
+  const r = spawnSync("npm", ["i", "--prefix", path.join(staging, safe), "--no-audit", "--no-fund", "--omit=dev", spec],
+    { timeout: NPM_TIMEOUT, encoding: "utf8", env: { ...env, NPM_CONFIG_UPDATE_NOTIFIER: "false" } });
+  if (r.status !== 0 || !existsSync(pkgDir)) {
+    throw new TidepullError(`npm install failed for ${spec} (exit ${r.status})${r.stderr ? `: ${errMsg(new Error(r.stderr.split("\n").filter((l) => l.includes("npm error")).slice(-1)[0] ?? ""))}` : ""}`);
+  }
+  const entry = pluginEntryFile(pkgDir);
+  // Marker so Node loads the copied .ts as ESM without a warning (same trick
+  // as loader.ts's ensureModuleType, but for the staging tree).
+  const stagePkg = path.join(staging, safe, "package.json");
+  if (!existsSync(stagePkg)) { try { writeFileSync(stagePkg, JSON.stringify({ type: "module" }) + "\n"); } catch { /* cosmetic */ } }
+  // Node refuses type-stripping for .ts under node_modules, so the real file
+  // is copied to the staging top level — its bare imports (the peer core)
+  // still resolve from the staging node_modules npm just populated. The
+  // plugin-dir copy is a thin shim re-exporting that file by absolute path.
+  const work = path.join(staging, safe, name.split("/").pop()!.replace(/[^\w.-]/g, "_") + path.extname(entry));
+  copyFileSync(entry, work);
+  const dest = path.join(pluginDir, name.split("/").pop()!.replace(/[^.\w-]/g, "_") + path.extname(entry));
+  writeFileSync(dest, `// tidepull plugin shim — real code lives in ${work}\nimport plugin from ${JSON.stringify(work)};\nexport default plugin;\n`);
+  const meta = JSON.parse(readFileSync(path.join(pkgDir, "package.json"), "utf8")) as { version?: string };
+  log.tag("plugin", `installed ${name}${meta.version ? `@${meta.version}` : ""} → ${dest}`);
+  log.tag("plugin", "loaded on the next tidepull run (plugins load once at startup)");
+}
+
+/** `tidepull plugin list`: every plugin file in the plugin dir, with the name/version it declares. */
+export async function pluginList(pluginDir: string, log: { tag: (t: string, s: string) => void }): Promise<void> {
+  if (!existsSync(pluginDir)) return log.tag("plugin", `no plugin dir at ${pluginDir}`);
+  const files = readdirSync(pluginDir).filter((f) => /\.(m?js|cjs|mts|ts)$/.test(f) && !f.endsWith(".d.ts")).sort();
+  if (!files.length) return log.tag("plugin", `no plugins in ${pluginDir}`);
+  for (const f of files) {
+    try {
+      const p: TidepullPlugin = await loadPlugin(path.join(pluginDir, f));
+      log.tag("plugin", `${f}: ${p.name}${p.version ? ` v${p.version}` : ""}${p.npmPackage ? ` (${p.npmPackage})` : ""} — ${p.extractors?.length ?? 0} extractor(s)`);
+    } catch (e) {
+      log.tag("plugin", `${f}: UNUSABLE — ${errMsg(e)}`);
+    }
+  }
+}
+
+/** `tidepull plugin remove <file>`: delete one plugin file from the plugin dir (path-guarded). */
+export function pluginRemove(name: string, pluginDir: string, log: { tag: (t: string, s: string) => void }): void {
+  const resolved = path.resolve(pluginDir, name);
+  if (!resolved.startsWith(path.resolve(pluginDir) + path.sep)) throw new TidepullError(`Refusing to remove outside the plugin dir: ${name}`);
+  if (!existsSync(resolved)) throw new TidepullError(`No such plugin file: ${resolved}`);
+  rmSync(resolved);
+  log.tag("plugin", `removed ${resolved} (staging copies stay in ${defaultStagingDir(pluginDir)}; delete those too if wanted)`);
+}

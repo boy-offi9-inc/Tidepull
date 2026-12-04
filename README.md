@@ -109,7 +109,7 @@ export default definePlugin({
   }],
 });
 ```
-Plugins run before built-ins; the generic fallback is always last. From disk: `import { loadPlugins } from "@boy-offi9-inc/tidepull/loader"` (the CLI does this for you, and bundles DASH). Plugins may declare `version` and `npmPackage`; the CLI then checks npm (24h cache, `TIDEPULL_NO_UPDATE_CHECK=1` to disable) and highlights available plugin upgrades next to the core one. A plugin targeting a different `apiVersion` is refused with a clear message instead of failing mysteriously. **Plugins execute with your privileges. Only load code you trust.** See `src/extractors/_template.ts`.
+`tidepull plugin install <npm-package>` npm-installs a plugin package and drops it into the plugin dir for you (`plugin list` / `plugin remove` too) — updates are still notice-only, never auto-installed. Plugins run before built-ins; the generic fallback is always last. From disk: `import { loadPlugins } from "@boy-offi9-inc/tidepull/loader"` (the CLI does this for you, and bundles DASH). Plugins may declare `version` and `npmPackage`; the CLI then checks npm (24h cache, `TIDEPULL_NO_UPDATE_CHECK=1` to disable) and highlights available plugin upgrades next to the core one. A plugin targeting a different `apiVersion` is refused with a clear message instead of failing mysteriously. **Plugins execute with your privileges. Only load code you trust.** See `src/extractors/_template.ts`.
 
 Ready-made site plugins live in the public [boy-offi9-inc/tidepull-plugins](https://github.com/boy-offi9-inc/tidepull-plugins) repo; its `docs/PLUGINS.md` is the contract a plugin must satisfy (naming, `apiVersion`, what an extractor may touch, how it is reviewed) before it can be loaded there.
 

@@ -20,6 +20,7 @@ import { renderBanner } from "./ui/banner.ts";
 import { pickTheme, THEME_NAMES } from "./ui/theme.ts";
 import { Spinner } from "./ui/spinner.ts";
 import { checkUpdates, renderNotices } from "./updatecheck.ts";
+import { pluginInstall, pluginList, pluginRemove } from "./cli-plugin.ts";
 
 /** ffmpeg availability for the bare start panel: "ffmpeg 6.1.1" or "ffmpeg: not found (merge and -x disabled)". */
 function ffmpegProbe(): string {
@@ -67,6 +68,10 @@ Info only (nothing is downloaded):
 Plugins:
       --plugin PATH          Load a plugin file or directory (repeatable). Plugins run with your privileges!
       --no-plugins           Skip auto-loading ~/.config/tidepull/plugins (or $TIDEPULL_PLUGIN_DIR)
+      plugin install PKG...  npm-install a plugin package and copy its entry file into the plugin dir
+                             (supports <pkg>@<version>; core stays notice-only — updates are never auto-installed)
+      plugin list            Show installed plugins with their declared name/version
+      plugin remove FILE...  Delete plugin files from the plugin dir
 
 Input:
   -a, --batch-file FILE      Read URLs from FILE, one per line ("-" = stdin, # starts a comment)
@@ -241,6 +246,30 @@ export async function main(argv: string[]): Promise<number> {
     theme,
   });
   const urls = [...positionals];
+
+  // `tidepull plugin <install|list|remove>` — explicit, user-triggered plugin
+  // management. Handled before anything else; never auto-runs.
+  if (positionals[0] === "plugin") {
+    const [, cmd, ...rest] = positionals;
+    try {
+      if (cmd === "install") {
+        if (!rest.length) throw new TidepullError("usage: tidepull plugin install <npm-package> [more-packages...]");
+        for (const pkg of rest) await pluginInstall(pkg, defaultPluginDir(), log);
+      } else if (cmd === "list") {
+        await pluginList(defaultPluginDir(), log);
+      } else if (cmd === "remove") {
+        if (!rest.length) throw new TidepullError("usage: tidepull plugin remove <file-in-plugin-dir> [more...]");
+        for (const f of rest) pluginRemove(f, defaultPluginDir(), log);
+      } else {
+        throw new TidepullError("usage: tidepull plugin <install|list|remove> …");
+      }
+      return 0;
+    } catch (e) {
+      log.error(errMsg(e));
+      return e instanceof TidepullError ? e.exitCode : 1;
+    }
+  }
+
   let limitRate: number | undefined;
   let archive: Archive | undefined;
   let cookies: ReturnType<typeof cookieJar> | undefined;
