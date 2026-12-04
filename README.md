@@ -12,7 +12,7 @@
 
 # tidepull
 
-A minimal, from-scratch media downloader **library** (and CLI) for Node. Minimal by design: a ~22 KB minified core with no runtime dependencies today (~9 KB gzip), fully typed, no terminal code in the core. Everything that isn't needed by every user is opt-in.
+A minimal, from-scratch media downloader **library** (and CLI) for Node. Minimal by design: a ~23 KB minified core with no runtime dependencies today (~10 KB gzip), fully typed, no terminal code in the core. Everything that isn't needed by every user is opt-in.
 
 ## Install
 
@@ -136,15 +136,21 @@ tidepull --limit-rate 1M URL                       # cap the speed (500K, 1.5M, 
 tidepull --cookies cookies.txt URL                 # use your own logged-in session
 tidepull https://example.com/podcast.rss -P ~/Music   # every item of a feed or .m3u playlist
 tidepull --playlist-items 1-3,7 URL                # only some items (-F lists a playlist's entries)
+tidepull --parallel 4 URL                          # download N playlist/multi-URL items concurrently
+tidepull plugin install @boy-offi9-inc/tidepull-plugin-youtube   # install a site plugin from npm
+tidepull plugin list                               # what is installed (name + version)
+tidepull plugin remove tidepull-plugin-youtube.ts  # uninstall one plugin file
 ```
 
 **Cookies.** `--cookies FILE` reads a Netscape `cookies.txt` (the format browser extensions export). Each cookie is sent only to the host, path and scheme it was issued for. Keep the file private (`chmod 600`); you get a warning if other users can read it.
 
-**Playlists.** A feed or `.m3u` URL downloads every item; `--playlist-items 1-3,7,10-` chooses some. Items are numbered in the file name (`01 - Title.mp3`). A failing item is reported and the rest continue (exit code 1). `-j` prints the playlist as one JSON object and `-F` lists its entries, without downloading.
+**Playlists.** A feed or `.m3u` URL downloads every item; `--playlist-items 1-3,7,10-` chooses some. Items are numbered in the file name (`01 - Title.mp3`). A failing item is reported and the rest continue (exit code 1). `-j` prints the playlist as one JSON object and `-F` lists its entries, without downloading. `--parallel N` downloads N items concurrently (extraction stays sequential so site plugins aren't hammered; only the downloads run in parallel, 1–16).
 
 **Batch and archive.** `-a FILE` reads one URL per line (`#` starts a comment, `-` reads stdin). `--download-archive FILE` records each finished item and skips it on later runs.
 
 **Config file.** Defaults go in `~/.config/tidepull/config` (or `--config-location FILE`): one or more options per line, `#` for comments, for example `-P ~/Videos` and `--limit-rate 2M`. Options on the command line win; `--no-config` ignores the file.
+
+**Plugins on the command line.** `tidepull plugin install <pkg>` npm-installs a plugin and drops its entry file into the plugin dir; `plugin list` shows what is installed, `plugin remove FILE` deletes one. Explicit and user-triggered only — Tidepull never installs anything on its own. On startup the CLI checks npm (cached 24h, `TIDEPULL_NO_UPDATE_CHECK=1` to disable) and flags a stale core or plugin; the banner names the detected plugins, and two plugins claiming the same name warn and keep the first-loaded one.
 
 ### Terminal themes
 
@@ -164,7 +170,7 @@ TIDEPULL_THEME=high-contrast tidepull URL      # --theme still wins if you also 
 
 A theme only decides *which* codes are emitted: `--no-color`, `NO_COLOR` and a non-TTY stderr still strip every escape sequence, so redirected output and CI logs stay plain text.
 
-On an interactive terminal the CLI shows a launch banner while a download is queued and a spinner while resolving a URL; a bare call, `--help`, `--version`, quiet, JSON, `-g`, simulate and non-TTY modes show neither, so piped and one-off output stays data-only. The banner is a dash-border box (`⬢ tidepull vX.Y.Z` in the top border) with labeled stat rows — version, stdout policy, detected plugins.
+On an interactive terminal the CLI shows the wave wordmark banner while a download is queued (width-tiered so it stays readable on narrow or mobile fonts), with version and detected plugins underneath; a bare call adds the quick-start commands and one status line (ffmpeg found or not, plugin count, plugin dir). `--help`, `--version`, quiet, JSON, `-g`, simulate and non-TTY modes show neither banner nor spinner, so piped and one-off output stays data-only.
 
 From a clone, `node src/cli.ts <args>` runs the TypeScript source directly (Node >= 22.18); `npm run build` emits JS + `.d.ts`.
 
@@ -198,21 +204,23 @@ From a clone, `node src/cli.ts <args>` runs the TypeScript source directly (Node
 | Output templates | `%(title)s`, `%(x\|default)s`, `%(title).50s`, `%(n)02d`, sanitized |
 | Playlists | RSS 2.0/1.0 and Atom feeds (`<enclosure>`, Atom enclosure links, Media RSS) and `.m3u` files; opt-in via `/feeds` (built into the CLI); entries are extracted one by one, in order |
 | Cookies | Netscape `cookies.txt`; matched by domain, path, `Secure` and expiry; re-evaluated on every redirect hop |
-| CLI conveniences | `-a` batch input, `--download-archive`, `--limit-rate`, `--config-location` |
+| CLI conveniences | `-a` batch input, `--download-archive`, `--limit-rate`, `--parallel`, `--config-location`, `plugin install/list/remove` |
 | Merge / remux | ffmpeg |
 | Audio extraction | `-x` pulls the audio track into its own container with ffmpeg (`--audio-format`: mp3, m4a, opus, ogg, flac, wav, `best`); with no explicit `--format` the selector defaults to `ba/b` |
 
 ## Footprint (enforced in CI)
 The core does only what every user needs: extract → select → download, events, cancellation. Everything else is a plugin or an opt-in subpath.
 
-| Import | Files | Raw | Gzip | Minified (gzip) |
-|---|---|---|---|---|
-| `@boy-offi9-inc/tidepull` (core: direct, HLS, generic page, selector, templates, resume, merge, audio extraction, playlists contract) | 18 | 50.5 KB | 14.0 KB | 23 KB (9.7 KB) |
-| `@boy-offi9-inc/tidepull/dash` (adds XML + MPD parsing) | +6 | +14 KB | +4.7 KB | +7.1 KB (+3.3 KB) |
-| `@boy-offi9-inc/tidepull/feeds` (RSS/Atom + .m3u; shares the XML parser with dash) | +5 | +9 KB | +3.3 KB | +3.8 KB (+1.9 KB) |
-| `@boy-offi9-inc/tidepull/playlist` (`pullAll`, item selection) | +1 | +3.9 KB | +1.5 KB | +1.9 KB (+1.0 KB) |
-| `@boy-offi9-inc/tidepull/cookies` (cookies.txt) | +2 | +3.8 KB | +1.6 KB | +1.6 KB (+0.9 KB) |
-| `@boy-offi9-inc/tidepull/loader` (plugins from disk) | +3 | +4 KB | +1.7 KB | n/a (Node only) |
+| Import | Files | Raw | Gzip |
+|---|---|---|---|
+| `@boy-offi9-inc/tidepull` (core: direct, HLS, generic page, selector, templates, resume, merge, audio extraction, playlists contract) | 18 | 53.6 KB | 14.8 KB |
+| `@boy-offi9-inc/tidepull/dash` (adds XML + MPD parsing) | 6 | 15.3 KB | 4.7 KB |
+| `@boy-offi9-inc/tidepull/feeds` (RSS/Atom + .m3u; shares the XML parser with dash) | 5 | 7.9 KB | 2.8 KB |
+| `@boy-offi9-inc/tidepull/playlist` (`pullAll`, item selection) | 1 | 3.9 KB | 1.5 KB |
+| `@boy-offi9-inc/tidepull/cookies` (cookies.txt) | 2 | 3.0 KB | 1.2 KB |
+| `@boy-offi9-inc/tidepull/loader` (plugins from disk) | 3 | 4.6 KB | 1.7 KB |
+
+Numbers are what `node scripts/size.mjs dist/<entry>.js` reports for each subpath entry (files statically reachable from that entry); the subpath rows are their own modules, not including the core.
 
 `npm run size` fails the build if the core grows past its budget. CLI and terminal UI are not part of `import "@boy-offi9-inc/tidepull"`.
 
