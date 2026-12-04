@@ -59,9 +59,13 @@ export async function pluginInstall(pkg: string, pluginDir: string, log: { tag: 
   }
   const entry = pluginEntryFile(pkgDir);
   // Marker so Node loads the copied .ts as ESM without a warning (same trick
-  // as loader.ts's ensureModuleType, but for the staging tree).
+  // as loader.ts's ensureModuleType, but for the staging tree). npm --prefix
+  // may have already created package.json there — merge "type" into it.
   const stagePkg = path.join(staging, safe, "package.json");
-  if (!existsSync(stagePkg)) { try { writeFileSync(stagePkg, JSON.stringify({ type: "module" }) + "\n"); } catch { /* cosmetic */ } }
+  try {
+    const meta2 = existsSync(stagePkg) ? JSON.parse(readFileSync(stagePkg, "utf8")) : {};
+    if (meta2.type !== "module") { meta2.type = "module"; writeFileSync(stagePkg, JSON.stringify(meta2) + "\n"); }
+  } catch { /* cosmetic only */ }
   // Node refuses type-stripping for .ts under node_modules, so the real file
   // is copied to the staging top level — its bare imports (the peer core)
   // still resolve from the staging node_modules npm just populated. The
