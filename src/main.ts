@@ -2,6 +2,7 @@ import { parseArgs } from "node:util";
 import { DEFAULT_FORMAT, selectFormats } from "./core/selector.ts";
 import { TidepullError, errMsg } from "./core/errors.ts";
 import { existsSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import type { DownloadOptions } from "./core/pipeline.ts";
 import { isPlaylist } from "./core/pipeline.ts";
 import type { Info, Playlist } from "./core/types.ts";
@@ -18,6 +19,18 @@ import { humanRenderer, jsonRenderer } from "./ui/render.ts";
 import { renderBanner } from "./ui/banner.ts";
 import { pickTheme, THEME_NAMES } from "./ui/theme.ts";
 import { Spinner } from "./ui/spinner.ts";
+import { checkUpdates, renderNotices } from "./updatecheck.ts";
+
+/** ffmpeg availability for the bare start panel: "ffmpeg 6.1.1" or "ffmpeg: not found (merge and -x disabled)". */
+function ffmpegProbe(): string {
+  try {
+    const r = spawnSync("ffmpeg", ["-version"], { timeout: 2000, encoding: "utf8" });
+    if (r.status !== 0 || !r.stdout) return "ffmpeg: not found (merge and -x disabled)";
+    return "ffmpeg " + (/ffmpeg version (\S+)/.exec(r.stdout)?.[1] ?? "(unknown version)");
+  } catch {
+    return "ffmpeg: not found (merge and -x disabled)";
+  }
+}
 
 /** Package version, read from package.json. */
 export const VERSION: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
@@ -275,9 +288,29 @@ export async function main(argv: string[]): Promise<number> {
     : "";
   if (bannerText) process.stderr.write(bannerText);
 
-  // A bare `tidepull` is the discovery path: banner + quick start, not a bare error.
+  // Update check (core + plugins): cached for 24h, hard 1.5s timeout, silent
+  // on failure. Interactive runs only — machine modes and --quiet stay clean.
+  if (!machineMode && !values.quiet && !process.env.TIDEPULL_NO_UPDATE_CHECK) {
+    try {
+      const notices = await checkUpdates(VERSION, plugins);
+      for (const line of renderNotices(notices)) log.tag("update", line);
+    } catch { /* never block a download on this */ }
+  }
+
+  // A bare `tidepull` is the discovery path: banner + a helpful start panel.
   if (!urls.length && !values["list-extractors"]) {
-    log.error("No URL given. Quick start: tidepull <url>   ('tidepull --help' for everything)");
+    const plain = !log.color || theme.name === "mono";
+    const paint = (c: string, s: string) => (plain ? s : c + s + theme.reset);
+    const dim = (s: string) => paint(theme.dim, s);
+    const ok = (s: string) => paint(theme.success, s);
+    const ff = ffmpegProbe();
+    process.stderr.write([
+      "",
+      dim("environment") + "  " + ok(ff) + "  " + dim(`plugins dir: ${defDir}`) + `  ` + dim(`(${plugins.length} loaded)`),
+      dim("more") + "  " + dim("'tidepull --help' for every option  ·  github.com/boy-offi9-inc/Tidepull"),
+      "",
+    ].join("\n"));
+    log.error("No URL given. Quick start: tidepull <url>");
     return 2;
   }
 

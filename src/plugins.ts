@@ -7,6 +7,13 @@ export interface TidepullPlugin {
   name: string;
   apiVersion: number;
   extractors?: Extractor[];
+  /**
+   * Plugin's own semver (optional). When set together with npmPackage, the CLI
+   * update check compares it against the npm registry and highlights upgrades.
+   */
+  version?: string;
+  /** npm package this plugin ships as (optional, e.g. "@boy-offi9-inc/tidepull-plugin-youtube"). */
+  npmPackage?: string;
 }
 
 /** Typed identity helper for plugin authors: `export default definePlugin({...})` */
