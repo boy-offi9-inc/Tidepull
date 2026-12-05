@@ -1,0 +1,47 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+tone_instructions: "Blunt, technical, verdict-first. No praise padding. Flag failures before successes."
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  path_filters:
+    - "!dist/**"
+    - "!node_modules/**"
+    - "!**/*.lock"
+    - "!package-lock.json"
+    - "!test/fixture*"
+    - "!assets/**"
+  path_instructions:
+    - path: "src/core/**"
+      instructions: >-
+        Core engine code: this is the zero-dependency heart of the project.
+        Reject any change that adds a runtime dependency or an import outside
+        the repo's own modules. Watch for unbounded buffering (memory), missing
+        AbortSignal propagation, and error swallowing (a caught error must keep
+        its exit-code semantics).
+    - path: "src/main.ts"
+      instructions: >-
+        CLI surface: the minified dist must stay under the 54 KB size budget
+        (scripts/size.mjs). Flag additions that print extra output lines —
+        the bare-command UI is deliberately quiet (banner + one status line).
+        New flags need: help entry, options-map entry, validation with a clear
+        error and exit code 2, and a test.
+    - path: "src/loader.ts"
+      instructions: >-
+        Plugin loading: first-loaded plugin wins on name conflicts; loaders
+        accept exactly PLUGIN_API_VERSION. Keep load paths confined to the
+        plugin directory.
+    - path: "test/**"
+      instructions: >-
+        Features need tests. Network-dependent tests must be skippable offline.
+        A fix without a regression test reproducing the bug is incomplete.
+    - path: "README.md"
+      instructions: >-
+        Docs must not go stale: sizes come from scripts/size.mjs only (never
+        estimate), feature claims must match shipped code, and the footprint
+        table changes only with re-measured numbers.
+chat:
+  auto_reply: true
