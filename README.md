@@ -213,7 +213,7 @@ The core does only what every user needs: extract → select → download, event
 
 | Import | Files | Raw | Gzip |
 |---|---|---|---|
-| `@boy-offi9-inc/tidepull` (core: direct, HLS, generic page, selector, templates, resume, merge, audio extraction, playlists contract) | 18 | 53.6 KB | 14.8 KB |
+| `@boy-offi9-inc/tidepull` (core: direct, HLS, generic page, selector, templates, resume, merge, audio extraction, playlists contract, error codes) | 18 | 54.4 KB | 15.1 KB |
 | `@boy-offi9-inc/tidepull/dash` (adds XML + MPD parsing) | 6 | 15.3 KB | 4.7 KB |
 | `@boy-offi9-inc/tidepull/feeds` (RSS/Atom + .m3u; shares the XML parser with dash) | 5 | 7.9 KB | 2.8 KB |
 | `@boy-offi9-inc/tidepull/playlist` (`pullAll`, item selection) | 1 | 3.9 KB | 1.5 KB |
