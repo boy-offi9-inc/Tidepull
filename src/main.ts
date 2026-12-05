@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { DEFAULT_FORMAT, selectFormats } from "./core/selector.ts";
-import { TidepullError, errMsg } from "./core/errors.ts";
+import { TidepullError, errMsg, codedError } from "./core/errors.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
@@ -110,7 +110,7 @@ General:
       --version      Show version
 
 stdout carries data only (-j, -F, -g, --print-path, --progress-json). Everything else goes to stderr.
-Exit codes: 0 ok, 1 error, 2 usage error, 130 interrupted.`;
+Exit codes: 0 ok, 1 error, 2 usage error, 64 unsupported, 70 extractor broken, 75 rate-limited/transient (retry), 77 auth required, 130 interrupted.`;
 
 function listFormats(info: Info): string {
   const rows = [["ID", "EXT", "RESOLUTION", "FPS", "│", "SIZE", "TBR", "PROTO", "│", "VCODEC", "ACODEC", "NOTE"]];
@@ -409,8 +409,12 @@ export async function main(argv: string[]): Promise<number> {
   let code = 0;
 
   const report = (e: unknown, url: string) => {
+    const coded = e instanceof TidepullError ? e.code : undefined;
+    const remedy = e instanceof TidepullError ? e.remedy : undefined;
     log.error(errMsg(e));
-    if (values["progress-json"]) process.stdout.write(JSON.stringify({ type: "error", message: errMsg(e), url }) + "\n");
+    if (remedy) log.error(`hint: ${remedy}`);
+    if (values["progress-json"])
+      process.stdout.write(JSON.stringify({ type: "error", message: errMsg(e), url, ...(coded ? { code: coded } : {}) }) + "\n");
     if (values.verbose && e instanceof Error && e.stack) process.stderr.write(e.stack + "\n");
     code = Math.max(code, e instanceof TidepullError ? e.exitCode : 1);
   };

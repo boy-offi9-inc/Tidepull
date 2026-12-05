@@ -12,7 +12,8 @@ export { isPlaylist } from "./core/pipeline.ts";
 export type { HttpOptions } from "./core/http.ts";
 
 export { Http } from "./core/http.ts";
-export { TidepullError } from "./core/errors.ts";
+export { TidepullError, codedError, EXIT_CODES } from "./core/errors.ts";
+export type { TidepullErrorCode } from "./core/errors.ts";
 export { selectFormats, DEFAULT_FORMAT } from "./core/selector.ts";
 export { renderTemplate, sanitize } from "./core/template.ts";
 export { parseMaster as parseHlsMaster, parseMedia as parseHlsMedia } from "./core/hls.ts";

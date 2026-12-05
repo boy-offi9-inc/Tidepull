@@ -40,7 +40,7 @@ test("cli: usage errors, -j, -g, exit codes", async () => {
   const j = await run("-j", "-q", `${fx.base}/hls/master.m3u8`);
   assert.equal(j.status, 0);
   assert.equal(JSON.parse(j.stdout).formats.length, 2);
-  assert.equal((await run("-q", `${fx.base}/missing.mp4`)).status, 1);
+  assert.equal((await run("-q", `${fx.base}/missing.mp4`)).status, 75, "404 -> UPSTREAM_FAILED -> EX_TEMPFAIL");
   const g = await run("-g", "-q", "-f", "hls-800", `${fx.base}/hls/master.m3u8`);
   assert.match(g.stdout.trim(), /\/hls\/low\/index\.m3u8$/);
   assert.equal(await main(["-q", "-s", `${fx.base}/media/clip.mp4`]), 0);
@@ -124,8 +124,8 @@ test("cli: --cookies unlocks a login-protected file, warns about open permission
   await chmod(jar, 0o600);
   await chmod(bad, 0o600);
 
-  assert.equal((await run("-q", "-P", dir, "-o", "locked1.%(ext)s", url)).status, 1, "no cookies: refused");
-  assert.equal((await run("-q", "--cookies", bad, "-P", dir, "-o", "locked2.%(ext)s", url)).status, 1, "wrong cookie: refused");
+  assert.equal((await run("-q", "-P", dir, "-o", "locked1.%(ext)s", url)).status, 77, "no cookies: AUTH_REQUIRED (EX_NOPERM)");
+  assert.equal((await run("-q", "--cookies", bad, "-P", dir, "-o", "locked2.%(ext)s", url)).status, 77, "wrong cookie: AUTH_REQUIRED");
   const ok = await run("-v", "--cookies", jar, "-P", dir, "-o", "locked3.%(ext)s", url);
   assert.equal(ok.status, 0);
   assert.ok(existsSync(path.join(dir, "locked3.mp4")));
@@ -160,7 +160,7 @@ test("cli: playlists: -j and -F list entries without downloading; --playlist-ite
 test("cli: one failing playlist item does not stop the others (exit code 1)", async () => {
   const out = path.join(dir, "broken");
   const r = await run("-P", out, `${fx.base}/feed-broken.xml`);
-  assert.equal(r.status, 1);
+  assert.equal(r.status, 75, "one item 404s -> UPSTREAM_FAILED");
   assert.ok(existsSync(path.join(out, "01 - Good one.mp3")));
   assert.ok(existsSync(path.join(out, "03 - Good two.mp3")));
   assert.match(r.stderr, /404/);
@@ -199,7 +199,7 @@ test("cli: --parallel downloads playlist items concurrently; validation and part
   // broken feed: good items still land, exit code stays non-zero
   const out3 = path.join(dir, "par3");
   const br = await run("-q", "--parallel", "2", "-P", out3, "-w", `${fx.base}/feed-broken.xml`);
-  assert.equal(br.status, 1);
+  assert.equal(br.status, 75);
   assert.ok(existsSync(path.join(out3, "01 - Good one.mp3")));
   assert.ok(existsSync(path.join(out3, "03 - Good two.mp3")));
   assert.ok(!existsSync(path.join(out3, "02 - Gone.mp3")));

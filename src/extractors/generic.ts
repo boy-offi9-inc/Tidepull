@@ -1,4 +1,5 @@
-import { TidepullError, errMsg } from "../core/errors.ts";
+import { TidepullError, errMsg, codedError } from "../core/errors.ts";
+import { httpErrorCode } from "./direct.ts";
 import { isPlaylist } from "../core/pipeline.ts";
 import type { Ctx, Extractor, Format, Info } from "../core/types.ts";
 import { extractDirect } from "./direct.ts";
@@ -64,7 +65,7 @@ export const genericExtractor: Extractor = {
     const res = await ctx.http.request(url.href);
     if (!res.ok) {
       await res.body?.cancel();
-      throw new TidepullError(`HTTP ${res.status} ${res.statusText} for ${url.href}`);
+      throw codedError(httpErrorCode(res.status), `HTTP ${res.status} ${res.statusText} for ${url.href}`);
     }
     const ct = (res.headers.get("content-type") ?? "").toLowerCase();
     if (FEED_CT.test(ct)) {
