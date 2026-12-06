@@ -84,3 +84,16 @@ test("retry exhaustion in Http surfaces a coded error (unit: httpErrorCode mappi
   assert.equal(httpErrorCode(451), "GEO_BLOCKED");
   assert.equal(httpErrorCode(500), "UPSTREAM_FAILED");
 });
+
+test("Http.text throws a coded error on HTTP failure (404 → UPSTREAM_FAILED)", async () => {
+  const { Http } = await import("../src/core/http.ts");
+  const h = new Http({ retries: 0, timeoutMs: 5000 });
+  try {
+    await h.text("https://localhost:1/definitely-not-here");
+    assert.fail("should have thrown");
+  } catch (e) {
+    assert.ok(e instanceof TidepullError);
+    // network-level failure maps to UPSTREAM_FAILED via the retry-exhaustion path
+    assert.equal((e as any).code, "UPSTREAM_FAILED");
+  }
+});

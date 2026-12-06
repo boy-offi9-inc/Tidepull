@@ -150,7 +150,10 @@ export class Http {
     const res = await this.request(url, init);
     if (!res.ok) {
       await res.body?.cancel();
-      throw new TidepullError(`HTTP ${res.status} ${res.statusText} for ${url}`);
+      // Coded so callers/machines can distinguish 404 (broken/dead link) from
+      // 403 (auth wall) etc. Remedy nudges toward the URL being bad or gone.
+      throw codedError(httpErrorCode(res.status), `HTTP ${res.status} ${res.statusText} for ${url}`,
+        res.status === 404 ? "If the page definitely exists, the site may have changed — try updating plugins (tidepull plugin list)" : undefined);
     }
     return {
       text: await res.text(),
