@@ -1,14 +1,7 @@
-import { TidepullError, codedError, type TidepullErrorCode } from "../core/errors.ts";
+import { TidepullError, codedError, httpErrorCode } from "../core/errors.ts";
+export { httpErrorCode };
 import type { Ctx, Extractor, Format, Info } from "../core/types.ts";
 import { extOf, stem } from "./util.ts";
-
-/** Map an upstream HTTP status to a coded failure class. */
-export function httpErrorCode(status: number): TidepullErrorCode {
-  if (status === 429) return "RATE_LIMITED";
-  if (status === 401 || status === 403) return "AUTH_REQUIRED";
-  if (status === 451) return "GEO_BLOCKED";
-  return "UPSTREAM_FAILED";
-}
 
 const VIDEO = new Set(["mp4", "m4v", "webm", "mkv", "mov", "flv", "avi", "ts"]);
 const AUDIO = new Set(["mp3", "m4a", "aac", "ogg", "oga", "opus", "wav", "flac"]);

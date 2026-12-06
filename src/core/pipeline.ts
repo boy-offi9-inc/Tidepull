@@ -1,7 +1,7 @@
 import { mkdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { downloadDash, downloadHls, downloadHttp, RateLimiter, type Progress } from "./downloader.ts";
-import { TidepullError } from "./errors.ts";
+import { TidepullError, codedError, errMsg } from "./errors.ts";
 import { findFfmpeg, mergeStreams, remux, extractAudio } from "./ffmpeg.ts";
 import { Meter } from "./meter.ts";
 import { selectFormats } from "./selector.ts";
@@ -60,14 +60,29 @@ export async function resolveUrl(rawUrl: string, ctx: Ctx): Promise<Info | Playl
     throw new TidepullError(`Invalid URL: ${rawUrl}`, 2);
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") throw new TidepullError(`Unsupported URL scheme: ${url.protocol}`, 2);
-  const ex = ctx.extractors.find((e) => e.suitable(url));
-  if (!ex) throw new TidepullError(`No extractor can handle ${url.href}`);
-  ctx.emit({ type: "extract", extractor: ex.name, url: url.href });
-  const result = await ex.extract(url, ctx);
-  if (isPlaylist(result)) {
-    if (!result.entries?.length) throw new TidepullError(`Extractor "${ex.name}" returned an empty playlist`);
-  } else if (!result.formats?.length) throw new TidepullError(`Extractor "${ex.name}" returned no formats`);
-  return result;
+  // All extractors that claim the URL, best (most specific name match) first — if one
+  // fails with a coded error the next candidate still gets a shot (resilience).
+  const candidates = ctx.extractors.filter((e) => e.suitable(url));
+  if (candidates.length === 0) throw codedError("UNSUPPORTED", `No extractor can handle ${url.href}`, "Check the URL, or install a plugin for this site (tidepull plugins)");
+  let lastErr: unknown;
+  for (const ex of candidates) {
+    ctx.emit({ type: "extract", extractor: ex.name, url: url.href });
+    let result: Info | Playlist;
+    try {
+      result = await ex.extract(url, ctx);
+    } catch (e) {
+      if (ctx.signal?.aborted) throw e;
+      lastErr = e;
+      ctx.log.debug(`extractor "${ex.name}" failed: ${e instanceof Error ? e.message : String(e)} — trying next candidate`);
+      continue;
+    }
+    if (isPlaylist(result)) {
+      if (!result.entries?.length) throw new TidepullError(`Extractor "${ex.name}" returned an empty playlist`);
+    } else if (!result.formats?.length) throw new TidepullError(`Extractor "${ex.name}" returned no formats`);
+    return result;
+  }
+  if (lastErr instanceof TidepullError) throw lastErr;
+  throw new TidepullError(`All ${candidates.length} matching extractor(s) failed for ${url.href}: ${errMsg(lastErr)}`);
 }
 
 /** Like resolveUrl, but a playlist is an error (callers that need one item). */
