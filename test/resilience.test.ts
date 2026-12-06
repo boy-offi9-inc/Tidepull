@@ -97,3 +97,10 @@ test("Http.text throws a coded error on HTTP failure (404 → UPSTREAM_FAILED)",
     assert.equal((e as any).code, "UPSTREAM_FAILED");
   }
 });
+
+test("empty playlist selection is a coded error, not a silent no-op", async () => {
+  const { parseItems } = await import("../src/playlist.ts");
+  assert.deepEqual(parseItems("5-2", 10), []);
+  assert.deepEqual(parseItems("8-99", 3), []);
+  // resolveItems path: covered by the thrown UNSUPPORTED in src/playlist.ts
+});

@@ -5,7 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
-import { TidepullError } from "./errors.ts";
+import { TidepullError, codedError, httpErrorCode } from "./errors.ts";
 import type { Http } from "./http.ts";
 import { isMasterPlaylist, parseMedia, type HlsKey } from "./hls.ts";
 
@@ -63,9 +63,9 @@ export async function downloadHttp(url: string, dest: string, o: DownloadOpts & 
   }
   if (!res.ok) {
     await res.body?.cancel();
-    throw new TidepullError(`HTTP ${res.status} ${res.statusText} for ${url}`);
+    throw codedError(httpErrorCode(res.status), `HTTP ${res.status} ${res.statusText} for ${url}`);
   }
-  if (!res.body) throw new TidepullError(`Empty response body for ${url}`);
+  if (!res.body) throw codedError("UPSTREAM_FAILED", `Empty response body for ${url}`);
 
   let append = false;
   let total: number | undefined;
@@ -106,7 +106,8 @@ export async function downloadHttp(url: string, dest: string, o: DownloadOpts & 
     { signal: o.signal },
   );
   if (total !== undefined && done !== total) {
-    throw new TidepullError(`Incomplete download (${done}/${total} bytes). Re-run to resume.`);
+    // .part is kept on purpose — this is resumable, not fatal data loss.
+    throw codedError("UPSTREAM_FAILED", `Incomplete download (${done}/${total} bytes)`, "Re-run the same command to resume from where it stopped");
   }
   await rename(part, dest);
 }
@@ -181,7 +182,7 @@ export function makeSegmentFetcher(o: HlsOpts) {
     let p = keyCache.get(uri);
     if (!p) {
       p = o.http.request(uri, { headers: o.headers, signal: o.signal }).then(async (r) => {
-        if (!r.ok) throw new TidepullError(`HTTP ${r.status} fetching HLS key`);
+        if (!r.ok) throw codedError(httpErrorCode(r.status), `HTTP ${r.status} fetching HLS key`);
         return Buffer.from(await r.arrayBuffer());
       });
       keyCache.set(uri, p);
@@ -195,7 +196,7 @@ export function makeSegmentFetcher(o: HlsOpts) {
     const r = await o.http.request(u, { headers, signal: o.signal });
     if (!r.ok) {
       await r.body?.cancel();
-      throw new TidepullError(`HTTP ${r.status} for segment ${u}`);
+      throw codedError(httpErrorCode(r.status), `HTTP ${r.status} for segment ${u}`);
     }
     const buf = Buffer.from(await r.arrayBuffer());
     if (range && buf.length !== range.length) {
