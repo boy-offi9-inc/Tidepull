@@ -2,7 +2,7 @@
  * Playlist helpers (opt-in: "@boy-offi9-inc/tidepull/playlist"): choose items and download every entry of a playlist.
  * Entries are extracted one at a time with `trust: false`, so secret headers never go to hosts named inside a feed.
  */
-import { TidepullError } from "./core/errors.ts";
+import { TidepullError, codedError } from "./core/errors.ts";
 import { isPlaylist, type DownloadOptions } from "./core/pipeline.ts";
 import type { Info, Playlist, PlaylistEntry } from "./core/types.ts";
 import type { CallOptions, Tidepull } from "./tidepull.ts";
@@ -71,6 +71,9 @@ export async function* resolveItems(tp: Tidepull, source: string | Info | Playli
     return;
   }
   const picked = parseItems(o.items, first.entries.length);
+  if (picked.length === 0) {
+    throw codedError("UNSUPPORTED", `Playlist item selection matched nothing (spec "${o.items}" against ${first.entries.length} item(s))`, "Check --playlist-items: ranges like 5-2 select nothing, and items past the end are skipped");
+  }
   tp.emit({ type: "playlist", title: first.title, count: first.entries.length, selected: picked.length });
   for (const [i, index] of picked.entries()) {
     const entry = first.entries[index - 1];
