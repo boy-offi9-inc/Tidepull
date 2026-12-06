@@ -1,4 +1,4 @@
-import { TidepullError, RedirectError, errMsg } from "./errors.ts";
+import { TidepullError, RedirectError, errMsg, codedError, httpErrorCode } from "./errors.ts";
 
 export interface HttpOptions {
   headers?: Record<string, string>;
@@ -93,7 +93,10 @@ export class Http {
         const res = await this.follow(url, init);
         if ((res.status >= 500 || res.status === 429) && attempt < this.retries) {
           await res.body?.cancel();
-          lastErr = new TidepullError(`HTTP ${res.status}`);
+          // Honor Retry-After (seconds form) when the upstream asks us to wait.
+          const ra = Number(res.headers.get("retry-after"));
+          if (Number.isFinite(ra) && ra > 0) await sleep(Math.min(ra * 1000, 15_000));
+          lastErr = codedError(httpErrorCode(res.status), `HTTP ${res.status} from ${url}`);
           continue;
         }
         return res;
@@ -102,7 +105,12 @@ export class Http {
         lastErr = e;
       }
     }
-    throw new TidepullError(`Unable to reach ${url}: ${errMsg(lastErr)}`);
+    // Retries exhausted: classify the last failure so callers/machines see WHY.
+    const status = lastStatus(lastErr);
+    if (status !== undefined) {
+      throw codedError(httpErrorCode(status), `Unable to reach ${url} after ${this.retries + 1} attempts: HTTP ${status}`);
+    }
+    throw codedError("UPSTREAM_FAILED", `Unable to reach ${url}: ${errMsg(lastErr)}`);
   }
 
   private async follow(url: string, init: RequestInitLite): Promise<Response> {
@@ -149,4 +157,13 @@ export class Http {
       finalUrl: res.url || url,
     };
   }
+}
+
+/** Pull the HTTP status out of a failed attempt's error (set by the retry loop or fetch layer). */
+function lastStatus(e: unknown): number | undefined {
+  if (e instanceof TidepullError) {
+    const m = /HTTP (\d{3})/.exec(e.message);
+    if (m) return Number(m[1]);
+  }
+  return undefined;
 }

@@ -60,3 +60,11 @@ export class RedirectError extends TidepullError {
     this.name = "RedirectError";
   }
 }
+
+/** Map an upstream HTTP status to a coded failure class. */
+export function httpErrorCode(status: number): TidepullErrorCode {
+  if (status === 429) return "RATE_LIMITED";
+  if (status === 401 || status === 403) return "AUTH_REQUIRED";
+  if (status === 451) return "GEO_BLOCKED";
+  return "UPSTREAM_FAILED";
+}
