@@ -21,7 +21,7 @@ import { renderBanner } from "./ui/banner.ts";
 import { pickTheme, THEME_NAMES } from "./ui/theme.ts";
 import { Spinner } from "./ui/spinner.ts";
 import { checkUpdates, renderNotices } from "./updatecheck.ts";
-import { pluginInstall, pluginList, pluginRemove } from "./cli-plugin.ts";
+import { pluginInstall, pluginList, pluginRemove, pluginUpdate } from "./cli-plugin.ts";
 
 /** ffmpeg availability for the bare start panel: "ffmpeg 6.1.1" or "ffmpeg: not found (merge and -x disabled)". */
 function ffmpegProbe(): string {
@@ -72,6 +72,7 @@ Plugins:
       plugin install PKG...  npm-install a plugin package and copy its entry file into the plugin dir
                              (supports <pkg>@<version>; core stays notice-only — updates are never auto-installed)
       plugin list            Show installed plugins with their declared name/version
+      plugin update [NAME..] Reinstall installed plugins at their latest npm version
       plugin remove FILE...  Delete plugin files from the plugin dir
 
 Input:
@@ -250,7 +251,7 @@ export async function main(argv: string[]): Promise<number> {
   });
   const urls = [...positionals];
 
-  // `tidepull plugin <install|list|remove>` — explicit, user-triggered plugin
+  // `tidepull plugin <install|list|remove|update>` — explicit, user-triggered plugin
   // management. Handled before anything else; never auto-runs.
   if (positionals[0] === "plugin") {
     const [, cmd, ...rest] = positionals;
@@ -258,13 +259,16 @@ export async function main(argv: string[]): Promise<number> {
       if (cmd === "install") {
         if (!rest.length) throw new TidepullError("usage: tidepull plugin install <npm-package> [more-packages...]");
         for (const pkg of rest) await pluginInstall(pkg, defaultPluginDir(), log);
+      } else if (cmd === "update") {
+        const names = rest.filter((r) => !r.startsWith("-"));
+        await pluginUpdate(names, defaultPluginDir(), log);
       } else if (cmd === "list") {
         await pluginList(defaultPluginDir(), log);
       } else if (cmd === "remove") {
         if (!rest.length) throw new TidepullError("usage: tidepull plugin remove <file-in-plugin-dir> [more...]");
         for (const f of rest) pluginRemove(f, defaultPluginDir(), log);
       } else {
-        throw new TidepullError("usage: tidepull plugin <install|list|remove> …");
+        throw new TidepullError("usage: tidepull plugin <install|list|remove|update> …");
       }
       return 0;
     } catch (e) {

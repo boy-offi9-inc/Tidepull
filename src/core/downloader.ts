@@ -186,6 +186,9 @@ export function makeSegmentFetcher(o: HlsOpts) {
         return Buffer.from(await r.arrayBuffer());
       });
       keyCache.set(uri, p);
+      // A rejected promise must not stay cached — it would poison every later
+      // segment needing that key (same failure mode as poisoned dedupe caches).
+      p.catch(() => keyCache.delete(uri));
     }
     return p;
   };

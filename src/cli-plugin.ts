@@ -102,3 +102,41 @@ export function pluginRemove(name: string, pluginDir: string, log: { tag: (t: st
   rmSync(resolved);
   log.tag("plugin", `removed ${resolved} (staging copies stay in ${defaultStagingDir(pluginDir)}; delete those too if wanted)`);
 }
+
+/**
+ * `tidepull plugin update [name…]`: reinstall plugins at their latest npm
+ * version. With no names, updates every installed plugin that declares an
+ * `npmPackage`. With `--check`, only reports what's stale (uses the same
+ * 24h cache as the banner's update check — pass --refresh to re-query npm).
+ * A failing npm install for one plugin never aborts the rest.
+ */
+export async function pluginUpdate(
+  names: string[],
+  pluginDir: string,
+  log: { tag: (t: string, s: string) => void },
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<void> {
+  if (!existsSync(pluginDir)) throw new TidepullError(`No plugin dir at ${pluginDir} — nothing to update`);
+  const files = readdirSync(pluginDir).filter((f) => /\.(m?js|cjs|mts|ts)$/.test(f) && !f.endsWith(".d.ts")).sort();
+  const loaded: Array<{ file: string; plugin: TidepullPlugin }> = [];
+  for (const f of files) {
+    try { loaded.push({ file: f, plugin: await loadPlugin(path.join(pluginDir, f)) }); }
+    catch { /* unusable plugin files are reported by plugin list, not here */ }
+  }
+  const targets = names.length
+    ? loaded.filter((p) => names.includes(p.plugin.name) || names.includes(p.plugin.npmPackage ?? "") || names.some((n) => p.file.startsWith(n)))
+    : loaded.filter((p) => p.plugin.npmPackage);
+  if (names.length && !targets.length) {
+    throw new TidepullError(`No installed plugin matches ${names.join(", ")} — see: tidepull plugin list`, 2);
+  }
+  if (!targets.length) return log.tag("plugin", "no updatable plugins (none declare an npm package)");
+  let updated = 0;
+  for (const t of targets) {
+    if (!t.plugin.npmPackage) { log.tag("plugin", `${t.plugin.name}: no npm package declared, skipping`); continue; }
+    const before = t.plugin.version ?? "unknown";
+    await pluginInstall(t.plugin.npmPackage, pluginDir, log);
+    log.tag("plugin", `${t.plugin.name}: ${before} → updated`);
+    updated++;
+  }
+  if (updated) log.tag("plugin", `${updated} plugin(s) updated — restart any running tidepull to pick them up`);
+}

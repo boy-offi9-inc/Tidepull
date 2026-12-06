@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
-import os from "node:os";
+import os, { tmpdir } from "node:os";
 import path from "node:path";
 import { pluginEntryFile, pluginRemove } from "../src/cli-plugin.ts";
 
@@ -65,4 +65,21 @@ test("pluginRemove: absolute path inside the dir works; traversal via subdir is 
   assert.ok(!existsSync(f));
   assert.throws(() => pluginRemove("sub/../../outside.ts", dir, { tag: () => {} }), /outside the plugin dir/);
   rmSync(dir, { recursive: true, force: true });
+});
+
+test("pluginUpdate: errors when no installed plugin matches the given name", async () => {
+  const { pluginUpdate } = await import("../src/cli-plugin.ts");
+  const dir = mkdtempSync(path.join(tmpdir(), "tp-update-"));
+  try {
+    await assert.rejects(
+      () => pluginUpdate(["nope"], dir, { tag: () => {} }),
+      /No installed plugin matches/,
+    );
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("pluginUpdate: reports when the plugin dir is missing", async () => {
+  const { pluginUpdate } = await import("../src/cli-plugin.ts");
+  const dir = path.join(tmpdir(), "tp-update-nonexistent-" + Date.now());
+  await assert.rejects(() => pluginUpdate([], dir, { tag: () => {} }), /nothing to update/);
 });

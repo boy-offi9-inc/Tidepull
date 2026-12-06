@@ -3,7 +3,7 @@
  *   import dash from "@boy-offi9-inc/tidepull/dash";
  *   createTidepull({ plugins: [dash] });
  */
-import { TidepullError } from "../core/errors.ts";
+import { TidepullError, codedError } from "../core/errors.ts";
 import type { Ctx, Extractor, Format, Info } from "../core/types.ts";
 import { extOf, splitCodecs, stem } from "../extractors/util.ts";
 import { definePlugin } from "../plugins.ts";
@@ -22,9 +22,9 @@ export const dashExtractor = {
 
 export async function extractDash(url: URL, ctx: Ctx): Promise<Info> {
   const { text, finalUrl } = await ctx.http.text(url.href);
-  if (text.length > MAX_MPD_BYTES) throw new TidepullError("Manifest is too large");
+  if (text.length > MAX_MPD_BYTES) throw codedError("UPSTREAM_FAILED", "Manifest is too large");
   const mpd = parseMpd(text, finalUrl);
-  if (mpd.dynamic) throw new TidepullError("Live DASH streams are not supported yet");
+  if (mpd.dynamic) throw codedError("UNSUPPORTED", "Live DASH streams are not supported yet");
   for (const s of mpd.skipped) ctx.log.warn(`Skipping representation ${s}`);
 
   // Multi-period manifests repeat the same representations in every Period;
@@ -66,7 +66,7 @@ export async function extractDash(url: URL, ctx: Ctx): Promise<Info> {
     }
     formats.push(f);
   }
-  if (!formats.length) throw new TidepullError(`No downloadable representations in the manifest${mpd.skipped.length ? ` (${mpd.skipped.length} skipped)` : ""}`);
+  if (!formats.length) throw codedError("EXTRACTOR_BROKEN", `No downloadable representations in the manifest${mpd.skipped.length ? ` (${mpd.skipped.length} skipped)` : ""}`, "Update the core (npm i -g @boy-offi9-inc/tidepull) if this manifest used to work");
 
   let name = stem(url.pathname);
   if (/^(manifest|stream|index|master|playlist|main)$/i.test(name)) name = url.pathname.split("/").filter(Boolean).slice(-2, -1)[0] ?? url.hostname;

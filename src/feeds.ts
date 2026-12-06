@@ -4,7 +4,7 @@
  *   createTidepull({ plugins: [feeds] });
  * Each media URL becomes one playlist entry, extracted on its own when it is downloaded.
  */
-import { TidepullError } from "./core/errors.ts";
+import { TidepullError, codedError } from "./core/errors.ts";
 import type { Ctx, Extractor, Playlist, PlaylistEntry } from "./core/types.ts";
 import { child, kids, parseXml, type XNode } from "./dash/xml.ts";
 import { extOf, stem } from "./extractors/util.ts";
@@ -58,7 +58,7 @@ export function parseFeed(text: string, base: string): ParsedList {
   } else if (root.name === "feed") {
     title = child(root, "title")?.text ?? "";
     items = kids(root, "entry");
-  } else throw new TidepullError("Not an RSS or Atom feed");
+  } else throw codedError("UNSUPPORTED", "Not an RSS or Atom feed", "Check the URL points to a feed; playlists via YouTube URLs are handled by the youtube plugin");
   const seen = new Set<string>();
   const entries: PlaylistEntry[] = [];
   for (const item of items) {
@@ -89,7 +89,7 @@ export function parseM3u(text: string, base: string): ParsedList {
 }
 
 function playlist(extractor: string, url: URL, parsed: ParsedList, ctx: Ctx): Playlist {
-  if (!parsed.entries.length) throw new TidepullError(`No media found in this ${extractor === "rss" ? "feed (needs audio or video enclosures)" : "playlist"}`);
+  if (!parsed.entries.length) throw codedError("EXTRACTOR_BROKEN", `No media found in this ${extractor === "rss" ? "feed (needs audio or video enclosures)" : "playlist"}`, "If the feed should have media, the layout may have changed — report it at https://github.com/boy-offi9-inc/Tidepull/issues");
   if (parsed.entries.length > MAX_ENTRIES) {
     ctx.log.warn(`Only the first ${MAX_ENTRIES} of ${parsed.entries.length} entries are used`);
     parsed.entries.length = MAX_ENTRIES;
@@ -103,7 +103,7 @@ export const rssExtractor = {
   suitable: (url) => /^(rss|atom|xml)$/.test(extOf(url.pathname)) || /(^|\/)(feed|rss|atom)(\.xml)?\/?$/i.test(url.pathname),
   async extract(url, ctx) {
     const { text, finalUrl } = await ctx.http.text(url.href);
-    if (text.length > MAX_BYTES) throw new TidepullError("Feed is too large");
+    if (text.length > MAX_BYTES) throw codedError("UPSTREAM_FAILED", "Feed is too large", "The feed exceeds the safe parse limit");
     return playlist("rss", url, parseFeed(text, finalUrl), ctx);
   },
 } satisfies Extractor;
@@ -113,7 +113,7 @@ export const m3uExtractor = {
   suitable: (url) => extOf(url.pathname) === "m3u",
   async extract(url, ctx) {
     const { text, finalUrl } = await ctx.http.text(url.href);
-    if (text.length > MAX_BYTES) throw new TidepullError("Playlist is too large");
+    if (text.length > MAX_BYTES) throw codedError("UPSTREAM_FAILED", "Playlist is too large", "Use --playlist-items to select a subset after listing the entries");
     return playlist("m3u", url, parseM3u(text, finalUrl), ctx);
   },
 } satisfies Extractor;
