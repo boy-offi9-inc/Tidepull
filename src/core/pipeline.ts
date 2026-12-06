@@ -64,6 +64,7 @@ export async function resolveUrl(rawUrl: string, ctx: Ctx): Promise<Info | Playl
   // fails with a coded error the next candidate still gets a shot (resilience).
   const candidates = ctx.extractors.filter((e) => e.suitable(url));
   if (candidates.length === 0) throw codedError("UNSUPPORTED", `No extractor can handle ${url.href}`, "Check the URL, or install a plugin for this site (tidepull plugins)");
+  let primaryErr: unknown; // the FIRST (most specific) candidate's error — it understood the URL best
   let lastErr: unknown;
   for (const ex of candidates) {
     ctx.emit({ type: "extract", extractor: ex.name, url: url.href });
@@ -72,6 +73,7 @@ export async function resolveUrl(rawUrl: string, ctx: Ctx): Promise<Info | Playl
       result = await ex.extract(url, ctx);
     } catch (e) {
       if (ctx.signal?.aborted) throw e;
+      if (primaryErr === undefined) primaryErr = e;
       lastErr = e;
       ctx.log.debug(`extractor "${ex.name}" failed: ${e instanceof Error ? e.message : String(e)} — trying next candidate`);
       continue;
@@ -81,7 +83,15 @@ export async function resolveUrl(rawUrl: string, ctx: Ctx): Promise<Info | Playl
     } else if (!result.formats?.length) throw new TidepullError(`Extractor "${ex.name}" returned no formats`);
     return result;
   }
-  if (lastErr instanceof TidepullError) throw lastErr;
+  // Report the most specific candidate's error, not the generic fallback's — a site
+  // plugin's coded diagnosis (e.g. soundcloud EXTRACTOR_BROKEN) beats generic's
+  // "no media found". Only if the primary candidate produced nothing do we surface
+  // the last error, and a coded error anywhere wins over a bare one.
+  const codedOf = (e: unknown): TidepullError | undefined =>
+    e instanceof TidepullError && typeof (e as any).code === "string" ? e : undefined;
+  // Priority: primary's coded error > last coded error > primary's error > last error.
+  const chosen = codedOf(primaryErr) ?? codedOf(lastErr) ?? primaryErr ?? lastErr;
+  if (chosen instanceof TidepullError) throw chosen;
   throw new TidepullError(`All ${candidates.length} matching extractor(s) failed for ${url.href}: ${errMsg(lastErr)}`);
 }
 
