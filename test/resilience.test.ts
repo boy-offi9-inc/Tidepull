@@ -37,6 +37,24 @@ test("resolveUrl falls back to the next suitable extractor when the first fails"
   assert.deepEqual(tried, ["broken", "good"]);
 });
 
+test("resolveUrl reports the primary (most specific) coded error, not the generic fallback's", async () => {
+  const url = "https://example.com/v.mp4";
+  const specific: Extractor = {
+    name: "specific",
+    suitable: () => true,
+    extract: async () => { throw codedError("EXTRACTOR_BROKEN", "site-specific diagnosis", "run the update"); },
+  };
+  const generic: Extractor = {
+    name: "generic",
+    suitable: () => true,
+    extract: async () => { throw new TidepullError("No downloadable media found"); },
+  };
+  await assert.rejects(
+    () => resolveUrl(url, ctxWith([specific, generic])),
+    (e: unknown) => e instanceof TidepullError && (e as any).code === "EXTRACTOR_BROKEN" && /site-specific/.test(e.message),
+  );
+});
+
 test("resolveUrl rethrows the coded error when all candidates fail", async () => {
   const url = "https://example.com/v.mp4";
   const mk = (n: string): Extractor => ({
