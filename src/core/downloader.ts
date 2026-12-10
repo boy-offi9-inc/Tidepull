@@ -227,7 +227,7 @@ export function makeSegmentFetcher(o: HlsOpts) {
 }
 
 /** Fetches fragments in parallel, writes them in order (bounded memory), decrypts AES-128. Returns the container ext. */
-export async function downloadSegments(segments: SegmentRef[], dest: string, o: HlsOpts): Promise<{ ext: "ts" | "mp4" }> {
+export async function downloadSegments(segments: SegmentRef[], dest: string, o: HlsOpts): Promise<{ ext: "ts" | "mp4"; bytes: number }> {
   if (!segments.length) throw new TidepullError("No segments to download");
   const { fetchBuf, fetchSeg } = makeSegmentFetcher(o);
   const { out, write, finish } = partWriter(dest);
@@ -265,11 +265,17 @@ export async function downloadSegments(segments: SegmentRef[], dest: string, o: 
     await finish();
   } catch (e) {
     out.destroy();
+    if (o.signal?.aborted) {
+      // The CLI promises "partial files kept" on Ctrl-C — keep the .part here
+      // too (HLS VOD cannot resume from it, but it is the user's recorded
+      // bytes; deleting them contradicts the message).
+      throw e;
+    }
     await rm(`${dest}.part`, { force: true });
     throw e;
   }
   await rename(`${dest}.part`, dest);
-  return { ext };
+  return { ext, bytes };
 }
 
 /** HLS VOD: parse the media playlist, clip the requested time range, hand the segments to the shared engine. */
@@ -295,6 +301,8 @@ export interface LiveResult {
   /** recorded media duration in seconds, summed from EXTINF */
   duration: number;
   bytes: number;
+  /** segments that slid out of the sliding window before they could be fetched (a live recording with gaps > 0 is incomplete) */
+  gaps: number;
 }
 
 /**
@@ -311,10 +319,14 @@ export async function downloadHlsLive(url: string, dest: string, o: HlsOpts): Pr
   const first = await o.http.text(url, { headers: o.headers, signal: o.signal });
   if (isMasterPlaylist(first.text)) throw new TidepullError("Expected a media playlist, got a master playlist");
   let current = parseMedia(first.text, first.finalUrl);
+  // Sessionized manifest URLs: refresh the URL the first fetch actually landed
+  // on, not the original — re-following a redirect can mint a fresh session
+  // whose window has already dropped segments we haven't recorded yet.
+  const baseUrl = first.finalUrl ?? url;
   if (current.endList) {
     // the stream ended before we started: record what is left as a VOD
-    const { ext } = await downloadSegments(current.segments, dest, o);
-    return { ext, segments: current.segments.length, duration: current.segments.reduce((a, s) => a + s.duration, 0), bytes: 0 };
+    const { ext, bytes } = await downloadSegments(current.segments, dest, o);
+    return { ext, segments: current.segments.length, duration: current.segments.reduce((a, s) => a + s.duration, 0), bytes, gaps: 0 };
   }
 
   const { fetchBuf, fetchSeg } = makeSegmentFetcher(o);
@@ -326,6 +338,7 @@ export async function downloadHlsLive(url: string, dest: string, o: HlsOpts): Pr
   let bytes = 0;
   let duration = 0;
   let count = 0;
+  let gaps = 0;
   const reached = () =>
     (o.maxSegments !== undefined && count >= o.maxSegments) ||
     (o.maxDuration !== undefined && duration >= o.maxDuration);
@@ -335,6 +348,10 @@ export async function downloadHlsLive(url: string, dest: string, o: HlsOpts): Pr
       o.signal?.throwIfAborted();
       for (const seg of current.segments) {
         if (seg.seq <= lastSeq || reached()) continue;
+        // Sliding-window gap detection: a sequence number past lastSeq+1 means
+        // segments expired off the playlist before they could be fetched —
+        // count them so callers can tell an incomplete recording from a clean one.
+        if (lastSeq >= 0 && seg.seq > lastSeq + 1) gaps += seg.seq - lastSeq - 1;
         if (seg.map && seg.map !== lastMap) {
           const init = await fetchBuf(seg.map, seg.mapRange);
           await write(init);
@@ -356,7 +373,7 @@ export async function downloadHlsLive(url: string, dest: string, o: HlsOpts): Pr
       const target = durations.length ? Math.min(...durations) : 6;
       const wait = o.refreshMs ?? Math.max(1000, Math.min(10000, target * 500));
       await sleep(wait, undefined, { signal: o.signal });
-      const next = await o.http.text(url, { headers: o.headers, signal: o.signal });
+      const next = await o.http.text(baseUrl, { headers: o.headers, signal: o.signal });
       current = parseMedia(next.text, next.finalUrl);
     }
     await finish();
@@ -365,14 +382,14 @@ export async function downloadHlsLive(url: string, dest: string, o: HlsOpts): Pr
       // graceful stop: keep what was recorded so far
       try { await finish(); } catch { /* already closed or mid-write; flush what we have */ }
       await rename(`${dest}.part`, dest);
-      return { ext, segments: count, duration, bytes };
+      return { ext, segments: count, duration, bytes, gaps };
     }
     out.destroy();
     await rm(`${dest}.part`, { force: true });
     throw e;
   }
   await rename(`${dest}.part`, dest);
-  return { ext, segments: count, duration, bytes };
+  return { ext, segments: count, duration, bytes, gaps };
 }
 
 /** DASH: fragments were already expanded by the extractor (format.init + format.fragments). */

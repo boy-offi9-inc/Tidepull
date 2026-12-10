@@ -86,18 +86,29 @@ export class Http {
   async request(url: string, init: RequestInitLite = {}): Promise<Response> {
     init = { ...init, signal: init.signal ?? this.defaultSignal };
     let lastErr: unknown;
+    // When the previous attempt honored a Retry-After header, the wait the
+    // upstream asked for replaces this attempt's backoff, not adds to it.
+    let honoredRetryAfter = false;
     for (let attempt = 0; attempt <= this.retries; attempt++) {
-      if (attempt > 0) await sleep(Math.min(250 * 2 ** (attempt - 1), 8000));
+      if (attempt > 0 && !honoredRetryAfter) await sleep(Math.min(250 * 2 ** (attempt - 1), 8000));
+      honoredRetryAfter = false;
       init.signal?.throwIfAborted();
       try {
         const res = await this.follow(url, init);
-        if ((res.status >= 500 || res.status === 429) && attempt < this.retries) {
+        if (res.status >= 500 || res.status === 429) {
           await res.body?.cancel();
-          // Honor Retry-After (seconds form) when the upstream asks us to wait.
-          const ra = Number(res.headers.get("retry-after"));
-          if (Number.isFinite(ra) && ra > 0) await sleep(Math.min(ra * 1000, 15_000));
           lastErr = codedError(httpErrorCode(res.status), `HTTP ${res.status} from ${url}`);
-          continue;
+          if (attempt < this.retries) {
+            // Honor Retry-After (seconds form) when the upstream asks us to wait.
+            // HTTP-date form is not supported: it is ignored and the backoff applies.
+            const ra = Number(res.headers.get("retry-after"));
+            if (Number.isFinite(ra) && ra > 0) {
+              await sleep(Math.min(ra * 1000, 15_000));
+              honoredRetryAfter = true;
+            }
+            continue;
+          }
+          break; // exhausted — classify below instead of returning the raw failure response
         }
         return res;
       } catch (e) {
@@ -165,7 +176,9 @@ export class Http {
 /** Pull the HTTP status out of a failed attempt's error (set by the retry loop or fetch layer). */
 function lastStatus(e: unknown): number | undefined {
   if (e instanceof TidepullError) {
-    const m = /HTTP (\d{3})/.exec(e.message);
+    // Anchored: our retry-loop messages always start with "HTTP <status>", and
+    // the URL that follows could itself contain an "HTTP<digits>" substring.
+    const m = /^HTTP (\d{3})/.exec(e.message);
     if (m) return Number(m[1]);
   }
   return undefined;

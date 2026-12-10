@@ -71,6 +71,14 @@ export async function resolveUrl(rawUrl: string, ctx: Ctx): Promise<Info | Playl
     let result: Info | Playlist;
     try {
       result = await ex.extract(url, ctx);
+      // An empty result is a candidate failure like any other: let the next
+      // candidate try, and let the coded-error precedence logic below report
+      // it — an empty playlist from a buggy site plugin must not block the
+      // generic extractor or escape as an uncoded error.
+      if (isPlaylist(result)) {
+        if (!result.entries?.length) throw new TidepullError(`Extractor "${ex.name}" returned an empty playlist`);
+      } else if (!result.formats?.length) throw new TidepullError(`Extractor "${ex.name}" returned no formats`);
+      return result;
     } catch (e) {
       if (ctx.signal?.aborted) throw e;
       if (primaryErr === undefined) primaryErr = e;
@@ -78,10 +86,6 @@ export async function resolveUrl(rawUrl: string, ctx: Ctx): Promise<Info | Playl
       ctx.log.debug(`extractor "${ex.name}" failed: ${e instanceof Error ? e.message : String(e)} — trying next candidate`);
       continue;
     }
-    if (isPlaylist(result)) {
-      if (!result.entries?.length) throw new TidepullError(`Extractor "${ex.name}" returned an empty playlist`);
-    } else if (!result.formats?.length) throw new TidepullError(`Extractor "${ex.name}" returned no formats`);
-    return result;
   }
   // Report the most specific candidate's error, not the generic fallback's — a site
   // plugin's coded diagnosis (e.g. soundcloud EXTRACTOR_BROKEN) beats generic's

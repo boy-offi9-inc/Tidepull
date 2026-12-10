@@ -73,6 +73,16 @@ export async function pluginInstall(pkg: string, pluginDir: string, log: { tag: 
   const work = path.join(staging, safe, name.split("/").pop()!.replace(/[^\w.-]/g, "_") + path.extname(entry));
   copyFileSync(entry, work);
   const dest = path.join(pluginDir, name.split("/").pop()!.replace(/[^.\w-]/g, "_") + path.extname(entry));
+  // The entry file's extension can change between versions (.js → .ts); a
+  // leftover shim with the old extension would keep loading (first-wins)
+  // while this one reports installed. Clear same-basename shims with any
+  // other entry extension before writing the new one.
+  const base = name.split("/").pop()!.replace(/[^.\w-]/g, "_");
+  for (const ext of [".ts", ".mts", ".js", ".mjs", ".cjs"]) {
+    if (ext === path.extname(entry)) continue;
+    const old = path.join(pluginDir, base + ext);
+    if (existsSync(old)) rmSync(old);
+  }
   writeFileSync(dest, `// tidepull plugin shim — real code lives in ${work}\nimport plugin from ${JSON.stringify(work)};\nexport default plugin;\n`);
   const meta = JSON.parse(readFileSync(path.join(pkgDir, "package.json"), "utf8")) as { version?: string };
   log.tag("plugin", `installed ${name}${meta.version ? `@${meta.version}` : ""} → ${dest}`);
@@ -106,15 +116,16 @@ export function pluginRemove(name: string, pluginDir: string, log: { tag: (t: st
 /**
  * `tidepull plugin update [name…]`: reinstall plugins at their latest npm
  * version. With no names, updates every installed plugin that declares an
- * `npmPackage`. With `--check`, only reports what's stale (uses the same
- * 24h cache as the banner's update check — pass --refresh to re-query npm).
- * A failing npm install for one plugin never aborts the rest.
+ * `npmPackage` (match by exact plugin name or exact npm package name).
+ * With `--check`, only reports what's stale — queries npm but never installs.
+ * A failing npm install/query for one plugin never aborts the rest.
  */
 export async function pluginUpdate(
   names: string[],
   pluginDir: string,
   log: { tag: (t: string, s: string) => void },
   env: NodeJS.ProcessEnv = process.env,
+  opts: { check?: boolean; refresh?: boolean } = {},
 ): Promise<void> {
   if (!existsSync(pluginDir)) throw new TidepullError(`No plugin dir at ${pluginDir} — nothing to update`);
   const files = readdirSync(pluginDir).filter((f) => /\.(m?js|cjs|mts|ts)$/.test(f) && !f.endsWith(".d.ts")).sort();
@@ -124,19 +135,54 @@ export async function pluginUpdate(
     catch { /* unusable plugin files are reported by plugin list, not here */ }
   }
   const targets = names.length
-    ? loaded.filter((p) => names.includes(p.plugin.name) || names.includes(p.plugin.npmPackage ?? "") || names.some((n) => p.file.startsWith(n)))
+    ? loaded.filter((p) => names.includes(p.plugin.name) || names.includes(p.plugin.npmPackage ?? ""))
     : loaded.filter((p) => p.plugin.npmPackage);
   if (names.length && !targets.length) {
     throw new TidepullError(`No installed plugin matches ${names.join(", ")} — see: tidepull plugin list`, 2);
   }
   if (!targets.length) return log.tag("plugin", "no updatable plugins (none declare an npm package)");
   let updated = 0;
+  let stale = 0;
+  const failures: string[] = [];
   for (const t of targets) {
     if (!t.plugin.npmPackage) { log.tag("plugin", `${t.plugin.name}: no npm package declared, skipping`); continue; }
     const before = t.plugin.version ?? "unknown";
-    await pluginInstall(t.plugin.npmPackage, pluginDir, log);
-    log.tag("plugin", `${t.plugin.name}: ${before} → updated`);
-    updated++;
+    let latest: string | undefined;
+    try { latest = npmLatestVersion(t.plugin.npmPackage, env); }
+    catch (e) {
+      const msg = `${t.plugin.name}: npm query failed — ${errMsg(e)}`;
+      if (opts.check) { log.tag("plugin", msg); failures.push(t.plugin.name); continue; }
+      failures.push(t.plugin.name);
+      log.tag("plugin", msg);
+      continue;
+    }
+    if (opts.check) {
+      if (latest && latest !== before) { stale++; log.tag("plugin", `${t.plugin.name}: ${before} → ${latest} available (run: tidepull plugin update ${t.plugin.name})`); }
+      else log.tag("plugin", `${t.plugin.name}: ${before} — up to date`);
+      continue;
+    }
+    try {
+      await pluginInstall(t.plugin.npmPackage, pluginDir, log, env);
+      log.tag("plugin", `${t.plugin.name}: ${before} → updated`);
+      updated++;
+    } catch (e) {
+      // One bad npm install must not abort the rest — collect and continue.
+      failures.push(t.plugin.name);
+      log.tag("plugin", `${t.plugin.name}: update FAILED — ${errMsg(e)}`);
+    }
+  }
+  if (opts.check) {
+    log.tag("plugin", stale ? `${stale} plugin(s) stale — run: tidepull plugin update` : "all up to date");
+    return;
   }
   if (updated) log.tag("plugin", `${updated} plugin(s) updated — restart any running tidepull to pick them up`);
+  if (failures.length) throw new TidepullError(`${failures.length} plugin update(s) failed: ${failures.join(", ")}`, 74);
+}
+
+/** Latest published version of an npm package (`npm view <pkg> version`). */
+function npmLatestVersion(pkg: string, env: NodeJS.ProcessEnv): string | undefined {
+  const res = spawnSync("npm", ["view", pkg, "version"], { encoding: "utf8", env: { ...process.env, ...env }, timeout: 30_000 });
+  if (res.status !== 0) throw new Error(res.stderr?.trim() || `npm view exited ${res.status}`);
+  const v = res.stdout?.trim();
+  return v && /^[\w.-]+$/.test(v) ? v : undefined;
 }

@@ -260,8 +260,10 @@ export async function main(argv: string[]): Promise<number> {
         if (!rest.length) throw new TidepullError("usage: tidepull plugin install <npm-package> [more-packages...]");
         for (const pkg of rest) await pluginInstall(pkg, defaultPluginDir(), log);
       } else if (cmd === "update") {
+        const check = rest.includes("--check");
+        const refresh = rest.includes("--refresh");
         const names = rest.filter((r) => !r.startsWith("-"));
-        await pluginUpdate(names, defaultPluginDir(), log);
+        await pluginUpdate(names, defaultPluginDir(), log, process.env, { check, refresh });
       } else if (cmd === "list") {
         await pluginList(defaultPluginDir(), log);
       } else if (cmd === "remove") {
