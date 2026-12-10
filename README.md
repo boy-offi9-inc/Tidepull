@@ -91,7 +91,7 @@ $ tidepull URL -P ~/Videos
 | `Http`, `TidepullError` | redirect-safe, header-scoped HTTP client; error type |
 | types | `Info`, `Format`, `Extractor`, `TidepullEvent`, `DownloadOptions`, `TidepullPlugin`, ... |
 
-### Events (plain JSON, ideal for GUIs/IPC)
+### Events (plain JSON, for GUIs/IPC)
 `extract` · `start` · `progress {downloaded,total,estimated,speed,eta}` · `finish` · `merge` · `remux` · `done {file}` · `log {level,tag,message}` · `error`
 
 CLI: `tidepull --progress-json URL` prints the same events as NDJSON on stdout.
