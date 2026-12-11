@@ -1,4 +1,5 @@
 const FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"];
+import { sanitizeLog, shouldUseColor } from "./log.ts";
 
 export interface SpinnerOptions {
   text?: string;
@@ -43,13 +44,25 @@ export class Spinner {
   }
 
   stop(finalLine?: string): this {
-    if (!this.timer) return this;
-    clearInterval(this.timer);
-    this.timer = undefined;
-    this.stream.write(`\r\x1b[K`);
+    const started = !!this.timer;
+    if (started) {
+      clearInterval(this.timer);
+      this.timer = undefined;
+      this.stream.write(`\r\x1b[K`);
+    }
     if (finalLine) {
-      const dim = this.env.NO_COLOR ? "" : "\x1b[2m";
-      this.stream.write(`${dim}${finalLine}\x1b[0m\n`);
+      const line = sanitizeLog(finalLine);
+      if (started) {
+        // Honor the same color signals as Logger (NO_COLOR / FORCE_COLOR / TERM),
+        // not just a raw NO_COLOR check. FORCE_COLOR=0 explicitly disables.
+        const dim =
+          this.env.FORCE_COLOR === "0" ? "" : shouldUseColor(this.env, !!this.stream.isTTY) ? "\x1b[2m" : "";
+        this.stream.write(`${dim}${line}${dim ? "\x1b[0m" : ""}\n`);
+      } else {
+        // Never started (e.g. non-TTY stderr): still surface the final line,
+        // plainly, so the result isn't silently dropped.
+        this.stream.write(`${line}\n`);
+      }
     }
     return this;
   }
