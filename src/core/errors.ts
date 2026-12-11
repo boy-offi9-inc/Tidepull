@@ -46,6 +46,17 @@ export function codedError(code: TidepullErrorCode, message: string, remedy?: st
 
 export const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
+/**
+ * Duck-typed TidepullError check. Plugins load from disk and may import their own
+ * copy of this module, so `instanceof` fails for plugin-thrown coded errors and the
+ * CLI silently downgrades them to bare failures (masked hint + wrong exit code).
+ * Structural check: name + code/exitCode shape is what every copy produces.
+ */
+export function isTidepullError(e: unknown): e is TidepullError {
+  return (e instanceof Error && e.name === "TidepullError" &&
+      typeof (e as { exitCode?: unknown }).exitCode === "number");
+}
+
 /** Thrown when a caller's AbortSignal fires. name === "AbortError" so it works with standard abort handling. */
 export function abortError(): TidepullError {
   const e = new TidepullError("Aborted", 130);

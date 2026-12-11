@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { DEFAULT_FORMAT, selectFormats } from "./core/selector.ts";
-import { TidepullError, errMsg, codedError } from "./core/errors.ts";
+import { TidepullError, errMsg, codedError, isTidepullError } from "./core/errors.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
@@ -218,7 +218,7 @@ export async function main(argv: string[]): Promise<number> {
     args = [...configArgs(argv), ...argv];
   } catch (e) {
     process.stderr.write(`ERROR: ${sanitizeLog(errMsg(e))}\n`);
-    return e instanceof TidepullError ? e.exitCode : 2;
+    return isTidepullError(e) ? e.exitCode : 2;
   }
   try {
     ({ values, positionals } = parse());
@@ -275,7 +275,7 @@ export async function main(argv: string[]): Promise<number> {
       return 0;
     } catch (e) {
       log.error(errMsg(e));
-      return e instanceof TidepullError ? e.exitCode : 1;
+      return isTidepullError(e) ? e.exitCode : 1;
     }
   }
 
@@ -293,7 +293,7 @@ export async function main(argv: string[]): Promise<number> {
     }
   } catch (e) {
     log.error(errMsg(e));
-    return e instanceof TidepullError ? e.exitCode : 1;
+    return isTidepullError(e) ? e.exitCode : 1;
   }
   const headers: Record<string, string> = {};
   for (const h of values.header ?? []) {
@@ -315,7 +315,7 @@ export async function main(argv: string[]): Promise<number> {
     plugins = await loadPlugins(pluginPaths);
   } catch (e) {
     log.error(errMsg(e));
-    return e instanceof TidepullError ? e.exitCode : 1;
+    return isTidepullError(e) ? e.exitCode : 1;
   }
 
   // Banner renders once, right before the first output it frames (or the
@@ -415,14 +415,14 @@ export async function main(argv: string[]): Promise<number> {
   let code = 0;
 
   const report = (e: unknown, url: string) => {
-    const coded = e instanceof TidepullError ? e.code : undefined;
-    const remedy = e instanceof TidepullError ? e.remedy : undefined;
+    const coded = isTidepullError(e) ? e.code : undefined;
+    const remedy = isTidepullError(e) ? e.remedy : undefined;
     log.error(errMsg(e));
     if (remedy) log.error(`hint: ${remedy}`);
     if (values["progress-json"])
       process.stdout.write(JSON.stringify({ type: "error", message: errMsg(e), url, ...(coded ? { code: coded } : {}) }) + "\n");
     if (values.verbose && e instanceof Error && e.stack) process.stderr.write(e.stack + "\n");
-    code = Math.max(code, e instanceof TidepullError ? e.exitCode : 1);
+    code = Math.max(code, isTidepullError(e) ? e.exitCode : 1);
   };
 
   // Spinner for the resolve/extract phase: TTY stderr only, machine modes never see it.

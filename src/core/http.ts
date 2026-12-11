@@ -1,4 +1,4 @@
-import { TidepullError, RedirectError, errMsg, codedError, httpErrorCode } from "./errors.ts";
+import { TidepullError, RedirectError, errMsg, codedError, httpErrorCode, isTidepullError } from "./errors.ts";
 
 export interface HttpOptions {
   headers?: Record<string, string>;
@@ -175,7 +175,7 @@ export class Http {
 
 /** Pull the HTTP status out of a failed attempt's error (set by the retry loop or fetch layer). */
 function lastStatus(e: unknown): number | undefined {
-  if (e instanceof TidepullError) {
+  if (isTidepullError(e)) {
     // Anchored: our retry-loop messages always start with "HTTP <status>", and
     // the URL that follows could itself contain an "HTTP<digits>" substring.
     const m = /^HTTP (\d{3})/.exec(e.message);

@@ -1,7 +1,7 @@
 import { mkdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { downloadDash, downloadHls, downloadHttp, RateLimiter, type Progress } from "./downloader.ts";
-import { TidepullError, codedError, errMsg } from "./errors.ts";
+import { TidepullError, codedError, errMsg, isTidepullError } from "./errors.ts";
 import { findFfmpeg, mergeStreams, remux, extractAudio } from "./ffmpeg.ts";
 import { Meter } from "./meter.ts";
 import { selectFormats } from "./selector.ts";
@@ -92,10 +92,10 @@ export async function resolveUrl(rawUrl: string, ctx: Ctx): Promise<Info | Playl
   // "no media found". Only if the primary candidate produced nothing do we surface
   // the last error, and a coded error anywhere wins over a bare one.
   const codedOf = (e: unknown): TidepullError | undefined =>
-    e instanceof TidepullError && typeof (e as any).code === "string" ? e : undefined;
+    isTidepullError(e) && typeof (e as any).code === "string" ? e : undefined;
   // Priority: primary's coded error > last coded error > primary's error > last error.
   const chosen = codedOf(primaryErr) ?? codedOf(lastErr) ?? primaryErr ?? lastErr;
-  if (chosen instanceof TidepullError) throw chosen;
+  if (isTidepullError(chosen)) throw chosen;
   throw new TidepullError(`All ${candidates.length} matching extractor(s) failed for ${url.href}: ${errMsg(lastErr)}`);
 }
 
