@@ -105,9 +105,12 @@ export function renderBanner(version: string, theme: Theme, color = true, plugin
     return lines.join("\n");
   }
 
-  // Narrow tier: title line only, plus the shortest possible hint.
+  // Narrow tier: title line only, plus the shortest possible hint. Every
+  // line is clamped to the terminal width (the version makes the title
+  // variable-length, so tiny terminals need a hard truncation).
+  const clamp = (s: string) => (visible(s) <= w ? s : s.slice(0, Math.max(1, w - 1)) + "\u2026");
   const title = `TidePull v${version}`;
-  return [accent(title), dim("see --help")].join("\n");
+  return [clamp(accent(title)), clamp(dim("see --help"))].join("\n");
 }
 
 /** Kept for compatibility with earlier callers/tests that imported it. */
