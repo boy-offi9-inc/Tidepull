@@ -227,7 +227,16 @@ export async function main(argv: string[]): Promise<number> {
     return 2;
   }
 
-  if (values.help) return void process.stdout.write(renderHelp(pickTheme(values.theme), !values["no-color"] && shouldUseColor()) + "\n"), 0;
+  if (values.help) {
+    let helpTheme;
+    try {
+      helpTheme = pickTheme(values.theme);
+    } catch (e) {
+      process.stderr.write(`ERROR: ${sanitizeLog(errMsg(e))}\n`);
+      return 2;
+    }
+    return void process.stdout.write(renderHelp(helpTheme, !values["no-color"] && shouldUseColor()) + "\n"), 0;
+  }
   if (values.version) return void process.stdout.write(VERSION + "\n"), 0;
 
   let theme;
