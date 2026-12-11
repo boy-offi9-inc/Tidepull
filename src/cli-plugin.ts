@@ -172,6 +172,10 @@ export async function pluginUpdate(
     }
   }
   if (opts.check) {
+    if (failures.length) {
+      log.tag("plugin", `${failures.length} plugin npm check(s) failed: ${failures.join(", ")}`);
+      throw new TidepullError(`${failures.length} plugin npm check(s) failed: ${failures.join(", ")}`, 74);
+    }
     log.tag("plugin", stale ? `${stale} plugin(s) stale — run: tidepull plugin update` : "all up to date");
     return;
   }
