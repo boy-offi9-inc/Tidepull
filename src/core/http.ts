@@ -22,6 +22,11 @@ export interface RequestInitLite {
   method?: string;
   headers?: Record<string, string>;
   signal?: AbortSignal;
+  /**
+   * Abort with a coded UPSTREAM_FAILED error once the response body exceeds
+   * this many bytes (streaming check — the body is never fully buffered).
+   */
+  maxBytes?: number;
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -167,10 +172,42 @@ export class Http {
         res.status === 404 ? "If the page definitely exists, the site may have changed — try updating plugins (tidepull plugin list)" : undefined);
     }
     return {
-      text: await res.text(),
+      text: init.maxBytes !== undefined ? await cappedText(res, init.maxBytes) : await res.text(),
       finalUrl: res.url || url,
     };
   }
+}
+
+/**
+ * Reads the response body chunk-by-chunk, aborting with a coded error the
+ * moment the byte cap is exceeded (unbounded buffering is a memory DoS).
+ */
+async function cappedText(res: Response, maxBytes: number): Promise<string> {
+  const reader = res.body!.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw codedError("UPSTREAM_FAILED", `Response body exceeds size limit of ${maxBytes} bytes`,
+          "The upstream sent more data than allowed; if this URL is a manifest, it is likely broken or adversarial");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const parts: Uint8Array[] = [];
+  let off = 0;
+  for (const c of chunks) { parts.push(c); off += c.byteLength; }
+  const merged = new Uint8Array(off);
+  off = 0;
+  for (const c of parts) { merged.set(c, off); off += c.byteLength; }
+  return new TextDecoder().decode(merged);
 }
 
 /** Pull the HTTP status out of a failed attempt's error (set by the retry loop or fetch layer). */

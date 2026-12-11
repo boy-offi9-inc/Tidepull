@@ -138,8 +138,16 @@ export async function downloadHlsSubtitles(url: string, dest: string, o: Downloa
 
 type MediaSegs = ReturnType<typeof parseMedia>["segments"];
 
+/** Splits a WebVTT body into [header, cues] across LF, CRLF and mixed line endings. */
+function splitVtt(body: string): { header: string; cues: string } {
+  const m = /\r?\n\r?\n/.exec(body);
+  if (!m) return { header: body, cues: "" };
+  const header = body.slice(0, m.index + m[0].length);
+  return { header, cues: body.slice(m.index + m[0].length) };
+}
+
 async function writeWebVtt(segments: MediaSegs, write: (s: string) => Promise<void>, o: DownloadOpts): Promise<void> {
-  let header = "";
+  let wroteHeader = false;
   for (const seg of segments) {
     const r = await o.http.request(seg.url, { headers: o.headers, signal: o.signal });
     if (!r.ok) {
@@ -147,13 +155,19 @@ async function writeWebVtt(segments: MediaSegs, write: (s: string) => Promise<vo
       throw new TidepullError(`HTTP ${r.status} for subtitle segment ${seg.url}`);
     }
     const body = await r.text();
-    if (!header) {
-      // keep the header (WEBVTT + X-TIMESTAMP-MAP) from the first segment
-      header = body.slice(0, body.indexOf("\n\n") + 1);
-      await write(header);
+    const { header, cues } = splitVtt(body);
+    if (!wroteHeader) {
+      if (header.startsWith("WEBVTT")) {
+        // keep the header (WEBVTT + X-TIMESTAMP-MAP) from the first segment
+        wroteHeader = true;
+        await write(header);
+      } else {
+        // no recognizable header: keep the body as-is
+        await write(body.endsWith("\n") ? body : body + "\n");
+        continue;
+      }
     }
     // strip each segment's own header; keep cues
-    const cues = body.startsWith("WEBVTT") ? body.slice(body.indexOf("\n\n") + 2) : body;
     await write(cues.endsWith("\n") ? cues : cues + "\n");
   }
 }

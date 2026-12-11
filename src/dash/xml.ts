@@ -9,10 +9,13 @@ export interface XNode {
 }
 
 const ENT: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+/** Char references outside the Unicode range (or in the surrogate block) render as U+FFFD. */
+const safeChar = (n: number): string =>
+  n >= 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : "\uFFFD";
 const decode = (s: string) =>
   s.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(\w+));/gi, (m, hex?: string, dec?: string, name?: string) => {
-    if (hex) return String.fromCodePoint(parseInt(hex, 16));
-    if (dec) return String.fromCodePoint(Number(dec));
+    if (hex) return safeChar(parseInt(hex, 16));
+    if (dec) return safeChar(Number(dec));
     return ENT[name ?? ""] ?? m;
   });
 const local = (n: string) => n.slice(n.indexOf(":") + 1);

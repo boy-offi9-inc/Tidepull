@@ -5,7 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
-import { TidepullError, codedError, httpErrorCode } from "./errors.ts";
+import { TidepullError, codedError, errMsg, httpErrorCode, isTidepullError } from "./errors.ts";
 import type { Http } from "./http.ts";
 import { isMasterPlaylist, parseMedia, type HlsKey } from "./hls.ts";
 
@@ -385,8 +385,14 @@ export async function downloadHlsLive(url: string, dest: string, o: HlsOpts): Pr
       return { ext, segments: count, duration, bytes, gaps };
     }
     out.destroy();
-    await rm(`${dest}.part`, { force: true });
-    throw e;
+    // A refresh/fetch failure must not delete the recorded bytes (abort already
+    // keeps them); the .part stays on disk for the resume path.
+    if (isTidepullError(e) && e.code) {
+      e.remedy ??= "Re-run the same command to resume — the bytes recorded so far are kept in the .part file";
+      throw e;
+    }
+    throw codedError("UPSTREAM_FAILED", `Live recording interrupted: ${errMsg(e)}`,
+      "Re-run the same command to resume — the bytes recorded so far are kept in the .part file");
   }
   await rename(`${dest}.part`, dest);
   return { ext, segments: count, duration, bytes, gaps };

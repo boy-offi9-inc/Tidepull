@@ -3,7 +3,7 @@
  *   import dash from "@boy-offi9-inc/tidepull/dash";
  *   createTidepull({ plugins: [dash] });
  */
-import { TidepullError, codedError } from "../core/errors.ts";
+import { TidepullError, codedError, errMsg } from "../core/errors.ts";
 import type { Ctx, Extractor, Format, Info } from "../core/types.ts";
 import { extOf, splitCodecs, stem } from "../extractors/util.ts";
 import { definePlugin } from "../plugins.ts";
@@ -21,9 +21,22 @@ export const dashExtractor = {
 } satisfies Extractor;
 
 export async function extractDash(url: URL, ctx: Ctx): Promise<Info> {
-  const { text, finalUrl } = await ctx.http.text(url.href);
-  if (text.length > MAX_MPD_BYTES) throw codedError("UPSTREAM_FAILED", "Manifest is too large");
-  const mpd = parseMpd(text, finalUrl);
+  let text: string;
+  let finalUrl: string;
+  try {
+    ({ text, finalUrl } = await ctx.http.text(url.href, { maxBytes: MAX_MPD_BYTES }));
+  } catch (e) {
+    // A manifest that arrives but cannot be read is an upstream problem, not ours.
+    throw codedError("UPSTREAM_FAILED", `manifest unparseable: ${errMsg(e)}`,
+      "Retry later, or update the core (npm i -g @boy-offi9-inc/tidepull) if the site changed");
+  }
+  let mpd;
+  try {
+    mpd = parseMpd(text, finalUrl);
+  } catch (e) {
+    throw codedError("UPSTREAM_FAILED", `manifest unparseable: ${errMsg(e)}`,
+      "Retry later, or update the core (npm i -g @boy-offi9-inc/tidepull) if the site changed");
+  }
   if (mpd.dynamic) throw codedError("UNSUPPORTED", "Live DASH streams are not supported yet");
   for (const s of mpd.skipped) ctx.log.warn(`Skipping representation ${s}`);
 

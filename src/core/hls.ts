@@ -116,6 +116,7 @@ export function parseMedia(text: string, base: string): HlsMedia {
   let brOffset: number | undefined;
   let lastEnd = 0; // exclusive end offset of the previous ranged segment within its resource
   const segments: HlsSegment[] = [];
+  let lastRangeUrl: string | undefined; // resource the last BYTERANGE applied to
 
   for (const line of ls) {
     if (line.startsWith("#EXT-X-MEDIA-SEQUENCE:")) seq = Number(val(line)) || 0;
@@ -148,9 +149,14 @@ export function parseMedia(text: string, base: string): HlsMedia {
     } else if (!line.startsWith("#")) {
       let range: { start: number; length: number } | undefined;
       if (brLen !== undefined) {
-        const start = brOffset ?? lastEnd;
+        // Per the HLS spec an implicit offset (@n absent) continues the same
+        // subsequence of the SAME resource; a new subsequence on a different
+        // resource requires an explicit @offset, so the carried offset resets.
+        const url = new URL(line, base).href;
+        const start = brOffset ?? (url === lastRangeUrl ? lastEnd : 0);
         range = { start, length: brLen };
         lastEnd = start + brLen;
+        lastRangeUrl = url;
         brLen = undefined;
         brOffset = undefined;
       } else {
