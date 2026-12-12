@@ -27,6 +27,8 @@ export interface RequestInitLite {
    * this many bytes (streaming check — the body is never fully buffered).
    */
   maxBytes?: number;
+  /** Request body for POST/PUT (raw string; callers set content-type via headers). Additive. */
+  body?: string;
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -146,7 +148,7 @@ export class Http {
       const signal = init.signal ? AbortSignal.any([ctl.signal, init.signal]) : ctl.signal;
       let res: Response;
       try {
-        res = await fetch(cur, { method: init.method, headers, redirect: "manual", signal });
+        res = await fetch(cur, { method: init.method, headers, body: init.body, redirect: "manual", signal });
       } finally {
         clearTimeout(timer);
       }
