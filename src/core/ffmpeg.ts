@@ -36,11 +36,16 @@ const FFMPEG_DEFAULT_TIMEOUT_MS = 10 * 60_000;
 
 function run(bin: string, args: string[], opts: FfmpegRunOpts = {}): Promise<void> {
   return new Promise((resolve, reject) => {
-    const p = spawn(bin, ["-y", "-loglevel", "error", ...args], { stdio: ["ignore", "ignore", "pipe"] });
+    const p = spawn(bin, ["-y", "-loglevel", "error", ...args], { stdio: ["ignore", "ignore", "pipe"], detached: true });
     const timeoutMs = opts.timeoutMs ?? FFMPEG_DEFAULT_TIMEOUT_MS;
     let err = "";
     let timedOut = false;
-    const kill = () => { try { p.kill("SIGKILL"); } catch { /* already gone */ } };
+    // kill the whole process tree: a killed wrapper (bash etc.) leaves children
+    // holding our stdio pipes, which would keep "close" from ever firing
+    const kill = () => {
+      try { process.kill(-p.pid!, "SIGKILL"); } catch { try { p.kill("SIGKILL"); } catch { /* already gone */ } }
+      p.stderr?.destroy();
+    };
     const timer = setTimeout(() => {
       timedOut = true;
       kill();
