@@ -174,7 +174,8 @@ export class Http {
         res.status === 404 ? "If the page definitely exists, the site may have changed — try updating plugins (tidepull plugin list)" : undefined);
     }
     return {
-      text: init.maxBytes !== undefined ? await cappedText(res, init.maxBytes) : await res.text(),
+      // bodiless responses (HEAD, some 204s) have body === null — treat as empty
+      text: init.maxBytes !== undefined && res.body ? await cappedText(res, init.maxBytes) : await res.text(),
       finalUrl: res.url || url,
     };
   }
