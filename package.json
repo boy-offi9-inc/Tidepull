@@ -37,27 +37,33 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
     },
     "./dash": {
       "types": "./dist/dash/index.d.ts",
-      "import": "./dist/dash/index.js"
+      "import": "./dist/dash/index.js",
+      "default": "./dist/dash/index.js"
     },
     "./loader": {
       "types": "./dist/loader.d.ts",
-      "import": "./dist/loader.js"
+      "import": "./dist/loader.js",
+      "default": "./dist/loader.js"
     },
     "./cookies": {
       "types": "./dist/cookies.d.ts",
-      "import": "./dist/cookies.js"
+      "import": "./dist/cookies.js",
+      "default": "./dist/cookies.js"
     },
     "./feeds": {
       "types": "./dist/feeds.d.ts",
-      "import": "./dist/feeds.js"
+      "import": "./dist/feeds.js",
+      "default": "./dist/feeds.js"
     },
     "./playlist": {
       "types": "./dist/playlist.d.ts",
-      "import": "./dist/playlist.js"
+      "import": "./dist/playlist.js",
+      "default": "./dist/playlist.js"
     }
   },
   "files": [
