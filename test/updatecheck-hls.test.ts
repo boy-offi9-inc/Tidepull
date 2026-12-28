@@ -1,5 +1,5 @@
 /**
- * Regression tests for the 2026-12-28 round-1 bug-hunt fix batch.
+ * Regression tests for the 2026-12-28 fix batch (update check, HLS keys).
  * Each test targets behavior that was BROKEN before the fix.
  */
 import { test } from "node:test";

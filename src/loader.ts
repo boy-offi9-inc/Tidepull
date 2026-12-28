@@ -80,10 +80,24 @@ export async function loadPlugins(paths: string[]): Promise<TidepullPlugin[]> {
       if (name.startsWith("_") || name.startsWith(".") || name.endsWith(".d.ts") || name === "package.json") continue;
       const full = path.join(p, name);
       const fs = await stat(full);
-      if (fs.isFile() && FILE_RE.test(name)) keep(await loadPlugin(full), full);
-      else if (fs.isDirectory()) {
+      if (fs.isFile() && FILE_RE.test(name)) {
+        // One invalid file in the plugins directory must not stop the others
+        // from loading — a meta-package index once killed the whole directory.
+        try {
+          keep(await loadPlugin(full), full);
+        } catch (e) {
+          warn(`plugin file "${full}" failed to load and was skipped: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      } else if (fs.isDirectory()) {
         const idx = (await readdir(full)).find((f) => INDEX_RE.test(f));
-        if (idx) keep(await loadPlugin(path.join(full, idx)), path.join(full, idx));
+        if (idx) {
+          const idxPath = path.join(full, idx);
+          try {
+            keep(await loadPlugin(idxPath), idxPath);
+          } catch (e) {
+            warn(`plugin "${idxPath}" failed to load and was skipped: ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
       }
     }
   }

@@ -6,6 +6,7 @@ import { DEFAULT_FORMAT, selectFormats } from "./core/selector.ts";
 import type { Ctx, Extractor, Format, Info, Playlist } from "./core/types.ts";
 import { buildRegistry } from "./extractors/index.ts";
 import type { TidepullPlugin } from "./plugins.ts";
+import { validatePlugin } from "./loader.ts";
 
 export type Listener = (e: TidepullEvent) => void;
 
@@ -62,7 +63,14 @@ export class Tidepull {
 
   /** Register a plugin (takes priority over built-in extractors). */
   use(plugin: TidepullPlugin): this {
-    this.plugins.push(plugin);
+    // Library-level registration goes through the same validation the loader
+    // applies — shapeless or apiVersion-mismatched plugins used to register
+    // silently.
+    const checked = validatePlugin(plugin, `use(${String((plugin as { name?: unknown })?.name ?? "?")})`);
+    if (this.plugins.some((p) => p.name === checked.name)) {
+      return this; // duplicate registration is a no-op, not a double entry
+    }
+    this.plugins.push(checked);
     this.registry = buildRegistry(this.plugins);
     return this;
   }

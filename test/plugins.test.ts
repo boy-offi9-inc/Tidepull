@@ -32,7 +32,9 @@ test("plugins: loaded from file/dir, take priority, are validated", async () => 
          } }] };`,
   );
   await writeFile(path.join(pdir, "bad.mjs"), `export default { name: "future", apiVersion: 99 };`);
-  await assert.rejects(loadPlugins([pdir]), /apiVersion 99/);
+  // Round-2 D1: one bad file in the plugins dir no longer kills the whole
+  // directory — it is skipped with a stderr warning and the rest still load.
+  assert.equal((await loadPlugins([pdir])).length, 1);
   await rm(path.join(pdir, "bad.mjs"));
 
   const plugins = await loadPlugins([pdir]);

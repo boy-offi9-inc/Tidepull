@@ -85,7 +85,11 @@ export async function downloadHttp(url: string, dest: string, o: DownloadOpts & 
         throw codedError("UPSTREAM_FAILED", `Resume mismatch: asked for byte ${offset}, server sent from ${start}; refusing to append corrupt data`);
       }
     } else {
-      append = true; // no parsable Content-Range: keep the old trust-the-server behaviour
+      // 206 without a parsable Content-Range: we cannot know which byte the
+      // body starts at, so appending would corrupt the file on any server that
+      // ignores Range while answering 206. Restart cleanly.
+      offset = 0;
+      append = false;
       total = undefined;
     }
   } else {
@@ -193,6 +197,9 @@ function partWriter(dest: string) {
 /** Shared per-download segment fetch/decrypt closures (VOD + live recording). */
 export function makeSegmentFetcher(o: HlsOpts) {
   const keyCache = new Map<string, Promise<Buffer>>();
+  /** Drops cached HLS keys — called between live-playlist refreshes so a key
+   * rotation behind a stable URI is picked up instead of failing CBC padding. */
+  const clearKeyCache = () => keyCache.clear();
   const getKey = (uri: string) => {
     let p = keyCache.get(uri);
     if (!p) {
@@ -238,7 +245,7 @@ export function makeSegmentFetcher(o: HlsOpts) {
     return buf;
   };
 
-  return { fetchBuf, fetchSeg };
+  return { fetchBuf, fetchSeg, clearKeyCache };
 }
 
 /** Fetches fragments in parallel, writes them in order (bounded memory), decrypts AES-128. Returns the container ext. */
@@ -344,10 +351,11 @@ export async function downloadHlsLive(url: string, dest: string, o: HlsOpts): Pr
     return { ext, segments: current.segments.length, duration: current.segments.reduce((a, s) => a + s.duration, 0), bytes, gaps: 0 };
   }
 
-  const { fetchBuf, fetchSeg } = makeSegmentFetcher(o);
+  const { fetchBuf, fetchSeg, clearKeyCache } = makeSegmentFetcher(o);
   const { out, write, finish } = partWriter(dest);
 
   let lastSeq = -1; // media sequence of the last written segment (dedupes across refreshes)
+  let firstSeq = current.segments[0]?.seq ?? -1; // media sequence where the current window starts
   let lastMap: string | undefined;
   let ext: "ts" | "mp4" = "ts";
   let bytes = 0;
@@ -390,6 +398,18 @@ export async function downloadHlsLive(url: string, dest: string, o: HlsOpts): Pr
       await sleep(wait, undefined, { signal: o.signal });
       const next = await o.http.text(baseUrl, { headers: o.headers, signal: o.signal });
       current = parseMedia(next.text, next.finalUrl);
+      // Encoder restart: MEDIA-SEQUENCE dropped BELOW the previous refresh's
+      // window start. Comparing against the window start (not lastSeq) is the
+      // discriminator: a normal sliding window can legally start below the
+      // last recorded segment when the recorder runs ahead, but a restart
+      // always rewinds the window itself.
+      const s0 = current.segments[0]?.seq;
+      if (s0 !== undefined && firstSeq >= 0 && s0 < firstSeq) {
+        lastSeq = -1;
+        lastMap = undefined; // a restarted encoder re-sends its init segment
+      }
+      firstSeq = s0 ?? firstSeq;
+      clearKeyCache(); // pick up key rotations behind a stable URI
     }
     await finish();
   } catch (e) {
@@ -401,13 +421,15 @@ export async function downloadHlsLive(url: string, dest: string, o: HlsOpts): Pr
     }
     out.destroy();
     // A refresh/fetch failure must not delete the recorded bytes (abort already
-    // keeps them); the .part stays on disk for the resume path.
+    // keeps them); the .part stays on disk — note live recordings cannot resume
+    // mid-stream (the part file is truncated on the next run), so the remedy
+    // says so honestly instead of promising a resume that does not exist.
     if (isTidepullError(e) && e.code) {
-      e.remedy ??= "Re-run the same command to resume — the bytes recorded so far are kept in the .part file";
+      e.remedy ??= `The bytes recorded so far are kept in ${dest}.part — live recordings cannot resume mid-stream; re-running the command records a fresh take from the live edge`;
       throw e;
     }
     throw codedError("UPSTREAM_FAILED", `Live recording interrupted: ${errMsg(e)}`,
-      "Re-run the same command to resume — the bytes recorded so far are kept in the .part file");
+      `The bytes recorded so far are kept in ${dest}.part — live recordings cannot resume mid-stream; re-running the command records a fresh take from the live edge`);
   }
   await rename(`${dest}.part`, dest);
   return { ext, segments: count, duration, bytes, gaps };

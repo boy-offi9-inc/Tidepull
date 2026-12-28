@@ -19,8 +19,18 @@ export function fmtTime(sec: number): string {
   return h ? `${h}:${m}:${ss}` : `${m}:${ss}`;
 }
 
+/** Strips ANSI escape sequences and raw control characters from remote-supplied
+ * text before it reaches stdout — titles must never repaint or clear the
+ * terminal or corrupt -F parsers. */
+export function sanitizeCell(s: string): string {
+  return s
+    .replace(/\x1B(?:[@-Z\\-_]|\[[0-9;?]*[ -/]*[@-~]|\][^\u0007]*\u0007)/g, "")
+    .replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, "");
+}
+
 /** Simple left-aligned table. */
 export function table(rows: string[][]): string {
-  const widths = rows[0].map((_, c) => Math.max(...rows.map((r) => (r[c] ?? "").length)));
-  return rows.map((r) => r.map((cell, c) => (cell ?? "").padEnd(widths[c])).join("  ").trimEnd()).join("\n");
+  const clean = rows.map((r) => r.map((cell) => sanitizeCell(cell ?? "")));
+  const widths = clean[0].map((_, c) => Math.max(...clean.map((r) => r[c].length)));
+  return clean.map((r) => r.map((cell, c) => cell.padEnd(widths[c])).join("  ").trimEnd()).join("\n");
 }

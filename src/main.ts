@@ -160,9 +160,9 @@ function renderHelp(theme: ReturnType<typeof pickTheme>, color: boolean): string
 export async function main(argv: string[]): Promise<number> {
   let values: ReturnType<typeof parse>["values"];
   let positionals: string[];
-  function parse() {
+  function parse(a: string[] = args) {
     return parseArgs({
-      args,
+      args: a,
       allowPositionals: true,
       options: {
         format: { type: "string", short: "f" },
@@ -222,6 +222,12 @@ export async function main(argv: string[]): Promise<number> {
   }
   try {
     ({ values, positionals } = parse());
+    if (argv.some((x) => !x.startsWith("-"))) {
+      // Round-2 F4: config-file positionals must not hijack dispatch — if the
+      // user typed a positional (URL or subcommand), theirs win and config
+      // positionals are dropped, while config FLAGS still apply.
+      positionals = parse(argv).positionals;
+    }
   } catch (e) {
     process.stderr.write(`ERROR: ${sanitizeLog(errMsg(e))}\nTry 'tidepull --help'.\n`);
     return 2;
@@ -372,6 +378,22 @@ export async function main(argv: string[]): Promise<number> {
     return 2;
   }
   const parallel = parallelRaw ?? 1;
+
+  // Round-2 F2: numeric flags must fail loudly instead of silently falling
+  // back to their default (--retries abc used to exit 0 with retries=3).
+  for (const [v, name] of [
+    [values.retries, "retries"],
+    [values["concurrent-fragments"], "concurrent-fragments"],
+    [values["max-duration"], "max-duration"],
+    [values["max-segments"], "max-segments"],
+    [values.from, "from"],
+    [values.to, "to"],
+  ] as const) {
+    if (v !== undefined && (!Number.isFinite(Number(v)) || Number(v) < 0)) {
+      log.error(`--${name} must be a non-negative number (got "${v}")`);
+      return 2;
+    }
+  }
 
   const tp = createTidepull({
     http: { headers, headerHosts: values["header-host"] ?? [], userAgent: values["user-agent"], retries: num(values.retries, 3), cookies },

@@ -106,9 +106,12 @@ export function renderBanner(version: string, theme: Theme, color = true, plugin
   }
 
   // Narrow tier: title line only, plus the shortest possible hint. Every
-  // line is clamped to the terminal width (the version makes the title
-  // variable-length, so tiny terminals need a hard truncation).
-  const clamp = (s: string) => (visible(s) <= w ? s : s.slice(0, Math.max(1, w - 1)) + "\u2026");
+  // line is clamped on its PLAIN text (slicing a colored string can cut an
+  // escape sequence in half and leak unterminated ESC bytes, F3), then colored.
+  const clamp = (s: string) => {
+    const plain = s.replace(/\x1B(?:[@-Z\\-_]|\[[0-9;?]*[ -/]*[@-~])/g, "");
+    return plain.length <= w ? plain : plain.slice(0, Math.max(1, w - 1)) + "\u2026";
+  };
   const title = `TidePull v${version}`;
   return [clamp(accent(title)), clamp(dim("see --help"))].join("\n");
 }

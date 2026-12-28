@@ -31,6 +31,8 @@ export interface DownloadOptions {
   ffmpeg?: string;
   /** extra request headers for the media downloads */
   headers: Record<string, string>;
+  /** abort signal propagated into downloads and ffmpeg post-steps */
+  signal?: AbortSignal;
   /** maximum average download speed in bytes per second (applies to each file) */
   limitRate?: number;
   /** extra output-template fields (playlist downloads set playlist, playlist_id, playlist_index, playlist_count) */
@@ -118,6 +120,13 @@ const scalars = (o: object): Record<string, unknown> =>
 export async function downloadInfo(info: Info, opts: DownloadOptions, ctx: Ctx): Promise<string> {
   const chosen = selectFormats(opts.format, info.formats);
   if (!chosen) throw new TidepullError(`Requested format is not available: ${opts.format} (try --list-formats)`);
+  // A plugin can emit malformed formats; failing late means a full retry
+  // backoff before "Unable to reach undefined". Fail fast instead.
+  for (const f of chosen) {
+    if (typeof f.url !== "string" || !/^https?:/i.test(f.url)) {
+      throw new TidepullError(`Format ${f.format_id ?? "?"} has no usable URL (malformed extractor output); pick another with --list-formats`);
+    }
+  }
 
   if (opts.writeSubs && !info.subtitles?.length) {
     ctx.log.info("download", "no subtitle tracks are available for this media");
@@ -208,7 +217,7 @@ export async function downloadInfo(info: Info, opts: DownloadOptions, ctx: Ctx):
       // video stream first, audio second
       const [v, a] = chosen[0].vcodec !== "none" ? [tmp[0], tmp[1]] : [tmp[1], tmp[0]];
       ctx.emit({ type: "merge", output: target });
-      await mergeStreams(ffmpeg!, v, a, target);
+      await mergeStreams(ffmpeg!, v, a, target, { signal: opts.signal });
     } catch (e) {
       await rm(target, { force: true });
       throw e;
@@ -222,7 +231,14 @@ export async function downloadInfo(info: Info, opts: DownloadOptions, ctx: Ctx):
   if (opts.extractAudio) {
     const out = `${base}.${opts.extractAudio === "best" ? "mka" : opts.extractAudio}`;
     ctx.emit({ type: "extract-audio", output: out });
-    await extractAudio(ffmpeg!, target, out, opts.extractAudio);
+    try {
+      await extractAudio(ffmpeg!, target, out, opts.extractAudio, { signal: opts.signal });
+    } catch (e) {
+      // A failed post-step must not leave junk that the exists-check then
+      // reports as "already downloaded" on the next run.
+      await rm(target, { force: true }).catch(() => {});
+      throw e;
+    }
     await rm(target, { force: true });
     target = out;
   }
@@ -231,7 +247,12 @@ export async function downloadInfo(info: Info, opts: DownloadOptions, ctx: Ctx):
     if (!ffmpeg) throw new TidepullError("ffmpeg is required for --remux-video");
     const out = `${base}.${opts.remuxVideo}`;
     ctx.emit({ type: "remux", output: out });
-    await remux(ffmpeg, target, out);
+    try {
+      await remux(ffmpeg, target, out, { signal: opts.signal });
+    } catch (e) {
+      await rm(target, { force: true }).catch(() => {});
+      throw e;
+    }
     await rm(target, { force: true });
     target = out;
   }
