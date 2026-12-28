@@ -48,6 +48,10 @@ export class Http {
   private hostPatterns: string[];
   private cookies?: (url: URL) => string | undefined;
   private trusted = new Set<string>();
+  /** Session-scoped Set-Cookie jar. Some sites (TikTok) sign their media URLs
+   *  against a cookie set during the page fetch — without replaying it the CDN
+   *  answers 403. In-memory only, dies with the Http instance (one CLI run). */
+  private jar = new Map<string, { value: string; expires: number; domain: string }>();
   retries: number;
   timeoutMs: number;
   maxRedirects: number;
@@ -138,7 +142,7 @@ export class Http {
       // per-request headers (Range, extractor-supplied Referer/Cookie...) only travel with the start origin; Range goes everywhere
       const own = Object.fromEntries(Object.entries(init.headers ?? {}).filter(([k]) => cur.origin === start.origin || ["range", "user-agent"].includes(k.toLowerCase())));
       const headers: Record<string, string> = { ...this.headersFor(cur, start), ...own };
-      const cookie = this.cookies?.(cur);
+      const cookie = this.cookies?.(cur) ?? this.jarCookie(cur);
       if (cookie) {
         for (const k of Object.keys(headers)) if (k.toLowerCase() === "cookie") delete headers[k];
         headers.Cookie = cookie;
@@ -152,6 +156,7 @@ export class Http {
       } finally {
         clearTimeout(timer);
       }
+      this.captureCookies(cur, res);
       if (!REDIRECT.has(res.status)) return res;
 
       await res.body?.cancel();
@@ -162,6 +167,47 @@ export class Http {
       if (next.protocol !== "http:" && next.protocol !== "https:") throw new RedirectError(`Refusing redirect to ${next.protocol} URL`);
       cur = next;
     }
+  }
+
+  /** Store Set-Cookie headers from a response (called on every fetch, redirect hops included). */
+  private captureCookies(u: URL, res: Response): void {
+    const raw: readonly string[] =
+      typeof (res.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie === "function"
+        ? (res.headers as unknown as { getSetCookie: () => string[] }).getSetCookie()
+        : [];
+    for (const line of raw) {
+      const first = line.split(";")[0];
+      const eq = first.indexOf("=");
+      if (eq <= 0) continue;
+      const name = first.slice(0, eq).trim();
+      const value = first.slice(eq + 1).trim();
+      if (!name) continue;
+      let domain = u.hostname.toLowerCase();
+      let expires = Number.POSITIVE_INFINITY;
+      for (const attr of line.split(";").slice(1)) {
+        const i = attr.indexOf("=");
+        const key = (i === -1 ? attr : attr.slice(0, i)).trim().toLowerCase();
+        const val = i === -1 ? "" : attr.slice(i + 1).trim();
+        if (key === "domain" && val) domain = val.replace(/^\./, "").toLowerCase();
+        else if (key === "expires" && val) { const t = Date.parse(val); if (Number.isFinite(t)) expires = t; }
+        else if (key === "max-age" && val) { const n = Number(val); if (Number.isFinite(n)) expires = n <= 0 ? 0 : Date.now() + n * 1000; }
+      }
+      const k = `${domain}|${name}`;
+      if (expires <= Date.now()) this.jar.delete(k);
+      else this.jar.set(k, { value, expires, domain });
+    }
+  }
+
+  /** Cookies the jar holds for this host (suffix match on stored Domain attributes). */
+  private jarCookie(u: URL): string | undefined {
+    const now = Date.now();
+    const parts: string[] = [];
+    for (const [k, c] of this.jar) {
+      if (c.expires <= now) { this.jar.delete(k); continue; }
+      const host = u.hostname.toLowerCase();
+      if (host === c.domain || host.endsWith(`.${c.domain}`)) parts.push(`${k.split("|")[1]}=${c.value}`);
+    }
+    return parts.length > 0 ? parts.join("; ") : undefined;
   }
 
   async text(url: string, init: RequestInitLite = {}): Promise<{ text: string; finalUrl: string }> {
