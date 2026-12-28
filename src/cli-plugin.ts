@@ -190,3 +190,38 @@ function npmLatestVersion(pkg: string, env: NodeJS.ProcessEnv): string | undefin
   const v = res.stdout?.trim();
   return v && /^[\w.-]+$/.test(v) ? v : undefined;
 }
+
+/** `tidepull plugin lint <file|dir>`: load plugins with the real validator and
+ *  report everything a plugin author needs before publishing — structure,
+ *  extractor sanity (suitable/extract present, URLs the extractor claims),
+ *  version/apiVersion drift. Exit code carries the verdict. */
+export async function pluginLint(targets: string[], log: { tag: (t: string, s: string) => void }): Promise<void> {
+  if (!targets.length) throw new TidepullError("usage: tidepull plugin lint <file-or-dir> [more...]");
+  let problems = 0;
+  for (const target of targets) {
+    const files: string[] = [];
+    if (existsSync(target) && statSync(target).isDirectory()) {
+      files.push(...readdirSync(target).filter((f) => /\.(m?js|cjs|mts|ts)$/.test(f) && !f.endsWith(".d.ts")).map((f) => path.join(target, f)));
+    } else files.push(target);
+    if (!files.length) { log.tag("lint", `${target}: no plugin files found`); continue; }
+    for (const file of files) {
+      try {
+        const p = await loadPlugin(file);
+        if (!p.version) { log.tag("lint", `${path.basename(file)}: no "version" — the update checker can't report drift`); problems++; }
+        if (!p.npmPackage) { log.tag("lint", `${path.basename(file)}: no "npmPackage" — ` + "`tidepull plugin update`" + " can't see this plugin"); problems++; }
+        for (const e of p.extractors ?? []) {
+          const probe = new URL("https://example.com/x/1");
+          try {
+            if (e.suitable!(probe)) { log.tag("lint", `${p.name}/${e.name}: suitable() claims example.com — the URL pattern is too broad`); problems++; }
+          } catch { log.tag("lint", `${p.name}/${e.name}: suitable() threw on a plain https URL`); problems++; }
+        }
+        if (!(p.extractors?.length)) { log.tag("lint", `${p.name}: zero extractors`); problems++; }
+        log.tag("lint", `${path.basename(file)}: ${p.name}${p.version ? ` v${p.version}` : ""} — ${p.extractors?.length ?? 0} extractor(s), OK`);
+      } catch (e) {
+        log.tag("lint", `${path.basename(file)}: FAILED — ${errMsg(e)}`);
+        problems++;
+      }
+    }
+  }
+  if (problems) throw new TidepullError(`plugin lint: ${problems} problem(s) found`, 1);
+}

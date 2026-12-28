@@ -1,8 +1,9 @@
 import { parseArgs } from "node:util";
 import { DEFAULT_FORMAT, selectFormats } from "./core/selector.ts";
 import { TidepullError, errMsg, codedError, isTidepullError } from "./core/errors.ts";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import path from "node:path";
 import { homedir } from "node:os";
 import type { DownloadOptions } from "./core/pipeline.ts";
 import { isPlaylist } from "./core/pipeline.ts";
@@ -13,7 +14,8 @@ import feeds from "./feeds.ts";
 import { playlistFields, resolveItems } from "./playlist.ts";
 import { createTidepull } from "./tidepull.ts";
 import dash from "./dash/index.ts";
-import { defaultPluginDir, loadPlugins } from "./loader.ts";
+import { defaultPluginDir, loadPlugin, loadPlugins } from "./loader.ts";
+import { findFfmpeg } from "./core/ffmpeg.ts";
 import { table, fmtBytes } from "./ui/format.ts";
 import { Logger, shouldUseColor, sanitizeLog } from "./ui/log.ts";
 import { humanRenderer, jsonRenderer } from "./ui/render.ts";
@@ -21,7 +23,7 @@ import { renderBanner } from "./ui/banner.ts";
 import { pickTheme, THEME_NAMES } from "./ui/theme.ts";
 import { Spinner } from "./ui/spinner.ts";
 import { checkUpdates, renderNotices } from "./updatecheck.ts";
-import { pluginInstall, pluginList, pluginRemove, pluginUpdate } from "./cli-plugin.ts";
+import { pluginInstall, pluginLint, pluginList, pluginRemove, pluginUpdate } from "./cli-plugin.ts";
 
 /** ffmpeg availability for the bare start panel: "ffmpeg 6.1.1" or "ffmpeg: not found (merge and -x disabled)". */
 function ffmpegProbe(): string {
@@ -266,6 +268,35 @@ export async function main(argv: string[]): Promise<number> {
   });
   const urls = [...positionals];
 
+  // `tidepull doctor` — environment/support diagnostics in one shot. Machine
+  // modes don't gate it: doctor is itself a report, stdout-friendly.
+  if (positionals[0] === "doctor" && positionals.length === 1) {
+    try {
+      const ffmpeg = findFfmpeg();
+      const ffv = ffmpeg ? spawnSync(ffmpeg, ["-version"], { encoding: "utf8", timeout: 10_000 }).stdout?.split("\n")[0] : undefined;
+      const lines = [
+        `core:    ${VERSION}`,
+        `node:    ${process.version}`,
+        `ffmpeg:  ${ffmpeg ? `${ffmpeg} (${(ffv ?? "").trim()})` : "not found (merge and -x disabled)"}`,
+        `plugins: ${defaultPluginDir()}`,
+      ].map((s) => s.replace(/"/g, ""));
+      let pluginCount = 0;
+      const dir = defaultPluginDir();
+      if (existsSync(dir)) {
+        for (const f of readdirSync(dir).filter((f) => /\.(m?js|cjs|mts|ts)$/.test(f) && !f.endsWith(".d.ts"))) {
+          try { const p = await loadPlugin(path.join(dir, f)); lines.push(`  ${f}: ${p.name}${p.version ? ` v${p.version}` : ""}`); pluginCount++; }
+          catch (e) { lines.push(`  ${f}: UNUSABLE — ${errMsg(e)}`); }
+        }
+      }
+      for (const l of lines) process.stdout.write(l + "\n");
+      if (pluginCount === 0) process.stdout.write("  (none installed — see `tidepull plugin install`)\n");
+      return 0;
+    } catch (e) {
+      log.error(errMsg(e));
+      return 1;
+    }
+  }
+
   // `tidepull plugin <install|list|remove|update>` — explicit, user-triggered plugin
   // management. Handled before anything else; never auto-runs.
   if (positionals[0] === "plugin") {
@@ -284,8 +315,11 @@ export async function main(argv: string[]): Promise<number> {
       } else if (cmd === "remove") {
         if (!rest.length) throw new TidepullError("usage: tidepull plugin remove <file-in-plugin-dir> [more...]");
         for (const f of rest) pluginRemove(f, defaultPluginDir(), log);
+      } else if (cmd === "lint") {
+        if (!rest.length) throw new TidepullError("usage: tidepull plugin lint <file-or-dir> [more...]");
+        await pluginLint(rest, log);
       } else {
-        throw new TidepullError("usage: tidepull plugin <install|list|remove|update> …");
+        throw new TidepullError("usage: tidepull plugin <install|list|remove|update|lint> …");
       }
       return 0;
     } catch (e) {
