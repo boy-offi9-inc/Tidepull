@@ -190,7 +190,9 @@ export async function downloadInfo(info: Info, opts: DownloadOptions, ctx: Ctx):
 
   if (!merging) {
     const ext = await fetchOne(chosen[0], target);
-    if (ext !== path.extname(target).slice(1)) {
+    // ext comes from remote format data — keep the rename inside the output
+    // directory even if a third-party plugin ever supplies a hostile value.
+    if (ext !== path.extname(target).slice(1) && /^[A-Za-z0-9]{1,8}$/.test(ext)) {
       const fixed = `${base}.${ext}`; // the real container can differ from the predicted one (e.g. fMP4 HLS)
       await rename(target, fixed);
       target = fixed;

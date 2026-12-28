@@ -20,7 +20,8 @@ export function cachePath(env: NodeJS.ProcessEnv = process.env): string {
 interface Cache { t?: number; core?: string; plugins?: Record<string, string> }
 
 /** Numeric semver compare: is `a` newer than `b`? Pre-release/build tags ignored. */
-export function isNewer(a: string, b: string): boolean {
+export function isNewer(a: unknown, b: unknown): boolean {
+  if (typeof a !== "string" || typeof b !== "string") return false;
   const num = (v: string) => v.split("-")[0].split(".").map(Number);
   const pa = num(a), pb = num(b);
   for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);

@@ -99,7 +99,11 @@ export function parseMaster(text: string, base: string): HlsMaster {
 }
 
 function parseIv(s: string): Buffer {
-  return Buffer.from(s.replace(/^0x/i, "").padStart(32, "0"), "hex");
+  const hex = s.replace(/^0x/i, "");
+  if (!/^[0-9a-fA-F]*$/.test(hex) || hex.length > 32) {
+    throw new Error(`invalid AES IV: ${JSON.stringify(s)}`);
+  }
+  return Buffer.from(hex.padStart(32, "0"), "hex");
 }
 
 export function parseMedia(text: string, base: string): HlsMedia {

@@ -70,9 +70,24 @@ export async function downloadHttp(url: string, dest: string, o: DownloadOpts & 
   let append = false;
   let total: number | undefined;
   if (res.status === 206 && offset > 0) {
-    append = true;
     const m = /bytes (\d+)-\d+\/(\d+)/.exec(res.headers.get("content-range") ?? "");
-    total = m ? Number(m[2]) : undefined;
+    if (m) {
+      const start = Number(m[1]);
+      if (start === offset) {
+        append = true;
+        total = Number(m[2]);
+      } else if (start === 0) {
+        // Server ignored our Range and sent the whole resource: restart cleanly.
+        offset = 0;
+        append = false;
+        total = Number(m[2]);
+      } else {
+        throw codedError("UPSTREAM_FAILED", `Resume mismatch: asked for byte ${offset}, server sent from ${start}; refusing to append corrupt data`);
+      }
+    } else {
+      append = true; // no parsable Content-Range: keep the old trust-the-server behaviour
+      total = undefined;
+    }
   } else {
     offset = 0; // no usable Range response: start over
     const cl = res.headers.get("content-length");
@@ -242,7 +257,7 @@ export async function downloadSegments(segments: SegmentRef[], dest: string, o: 
   let lastMap: string | undefined;
   let bytes = 0;
   try {
-    let next = Math.min(Math.max(1, o.concurrency), n);
+    let next = Math.min(Math.max(1, o.concurrency ?? 4), n);
     for (let i = 0; i < next; i++) start(i);
     for (let i = 0; i < n; i++) {
       o.signal?.throwIfAborted();
