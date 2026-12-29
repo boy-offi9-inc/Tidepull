@@ -119,6 +119,7 @@ Plugins:
   tidepull plugin remove <file> [more…]           Remove plugin files
   tidepull plugin lint <file-or-dir> [more…]      Validate plugin files
   tidepull plugin init <name> [target-dir]        Write a plugin scaffold (then edit, lint, publish)
+  tidepull doctor                                 Show core, node, ffmpeg and plugin versions
 
 stdout carries data only (-j, -F, -g, --print-path, --progress-json). Everything else goes to stderr.
 Exit codes: 0 ok, 1 error, 2 usage error, 64 unsupported, 70 extractor broken, 75 rate-limited/transient (retry), 77 auth required, 130 interrupted.`;

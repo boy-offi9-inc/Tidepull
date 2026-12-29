@@ -12,7 +12,7 @@
 
 # tidepull
 
-A minimal, from-scratch media downloader **library** (and CLI) for Node. Minimal by design: a ~23 KB minified core with no runtime dependencies today (~10 KB gzip), fully typed, no terminal code in the core. Everything that isn't needed by every user is opt-in.
+A minimal, from-scratch media downloader **library** (and CLI) for Node. Minimal by design: a 68.9 KB minified core with no runtime dependencies (~19 KB gzip), fully typed, no terminal code in the core. Everything that isn't needed by every user is opt-in.
 
 ## Install
 
@@ -139,7 +139,11 @@ tidepull --playlist-items 1-3,7 URL                # only some items (-F lists a
 tidepull --parallel 4 URL                          # download N playlist/multi-URL items concurrently
 tidepull plugin install @boy-offi9-inc/tidepull-plugin-youtube   # install a site plugin from npm
 tidepull plugin list                               # what is installed (name + version)
+tidepull plugin update                             # reinstall installed plugins at their latest version
+tidepull plugin lint ~/.config/tidepull/plugins    # validate plugin files
+tidepull plugin init mysite                        # write a plugin scaffold to start a new one
 tidepull plugin remove tidepull-plugin-youtube.ts  # uninstall one plugin file
+tidepull doctor                                    # core/node/ffmpeg/plugin versions in one shot
 ```
 
 **Cookies.** `--cookies FILE` reads a Netscape `cookies.txt` (the format browser extensions export). Each cookie is sent only to the host, path and scheme it was issued for. Keep the file private (`chmod 600`); you get a warning if other users can read it.
@@ -150,7 +154,7 @@ tidepull plugin remove tidepull-plugin-youtube.ts  # uninstall one plugin file
 
 **Config file.** Defaults go in `~/.config/tidepull/config` (or `--config-location FILE`): one or more options per line, `#` for comments, for example `-P ~/Videos` and `--limit-rate 2M`. Options on the command line win; `--no-config` ignores the file.
 
-**Plugins on the command line.** `tidepull plugin install <pkg>` npm-installs a plugin and drops its entry file into the plugin dir; `plugin list` shows what is installed, `plugin remove FILE` deletes one. Explicit and user-triggered only — Tidepull never installs anything on its own. On startup the CLI checks npm (cached 24h, `TIDEPULL_NO_UPDATE_CHECK=1` to disable) and flags a stale core or plugin; the banner names the detected plugins, and two plugins claiming the same name warn and keep the first-loaded one.
+**Plugins on the command line.** `tidepull plugin install <pkg>` npm-installs a plugin and drops its entry file into the plugin dir; `plugin list` shows what is installed, `plugin update` reinstalls installed plugins at their latest npm version, `plugin remove FILE` deletes one, `plugin lint FILE` validates plugin files, and `plugin init NAME` writes a runnable plugin scaffold to start a new one. Explicit and user-triggered only — Tidepull never installs anything on its own. On startup the CLI checks npm (cached 24h, `TIDEPULL_NO_UPDATE_CHECK=1` to disable) and flags a stale core or plugin; the banner names the detected plugins, and two plugins claiming the same name warn and keep the first-loaded one.
 
 ### Terminal themes
 
@@ -190,7 +194,7 @@ From a clone, `node src/cli.ts <args>` runs the TypeScript source directly (Node
 - No DRM: protected streams (Widevine, PlayReady, FairPlay, encrypted DASH) are not supported and will not be
 - No circumvention: it cannot get past logins, paywalls or geo-blocks. With `--cookies` it only fetches what your own session can already see
 - SAMPLE-AES is refused with a clear error (sample-level encryption; full-segment AES-128 is supported), playlists from video sites (they need a plugin), a proxy option
-- Cookies are read-only: `Set-Cookie` responses are not stored
+- Response cookies (`Set-Cookie`) are kept in an in-memory, per-host session jar for the life of the process (never written to disk); `--cookies` file cookies are read-only
 
 ### Details
 | Area | Behavior |
@@ -204,7 +208,7 @@ From a clone, `node src/cli.ts <args>` runs the TypeScript source directly (Node
 | Output templates | `%(title)s`, `%(x\|default)s`, `%(title).50s`, `%(n)02d`, sanitized |
 | Playlists | RSS 2.0/1.0 and Atom feeds (`<enclosure>`, Atom enclosure links, Media RSS) and `.m3u` files; opt-in via `/feeds` (built into the CLI); entries are extracted one by one, in order |
 | Cookies | Netscape `cookies.txt`; matched by domain, path, `Secure` and expiry; re-evaluated on every redirect hop |
-| CLI conveniences | `-a` batch input, `--download-archive`, `--limit-rate`, `--parallel`, `--config-location`, `plugin install/list/remove` |
+| CLI conveniences | `-a` batch input, `--download-archive`, `--limit-rate`, `--parallel`, `--config-location`, `plugin install/list/update/remove/lint/init`, `doctor` (environment report) |
 | Merge / remux | ffmpeg |
 | Audio extraction | `-x` pulls the audio track into its own container with ffmpeg (`--audio-format`: mp3, m4a, opus, ogg, flac, wav, `best`); with no explicit `--format` the selector defaults to `ba/b` |
 
@@ -213,14 +217,14 @@ The core does only what every user needs: extract → select → download, event
 
 | Import | Files | Raw | Gzip |
 |---|---|---|---|
-| `@boy-offi9-inc/tidepull` (core: direct, HLS, generic page, selector, templates, resume, merge, audio extraction, playlists contract, error codes) | 18 | 54.4 KB | 15.1 KB |
-| `@boy-offi9-inc/tidepull/dash` (adds XML + MPD parsing) | 6 | 15.3 KB | 4.7 KB |
-| `@boy-offi9-inc/tidepull/feeds` (RSS/Atom + .m3u; shares the XML parser with dash) | 5 | 7.9 KB | 2.8 KB |
-| `@boy-offi9-inc/tidepull/playlist` (`pullAll`, item selection) | 1 | 3.9 KB | 1.5 KB |
-| `@boy-offi9-inc/tidepull/cookies` (cookies.txt) | 2 | 3.0 KB | 1.2 KB |
-| `@boy-offi9-inc/tidepull/loader` (plugins from disk) | 3 | 4.6 KB | 1.7 KB |
+| `@boy-offi9-inc/tidepull` (core: direct, HLS, generic page, selector, templates, resume, merge, audio extraction, playlists contract, error codes) | 19 | 68.9 KB | 19.0 KB |
+| `@boy-offi9-inc/tidepull/dash` (adds XML + MPD parsing) | 6 | 16.7 KB | 5.1 KB |
+| `@boy-offi9-inc/tidepull/feeds` (RSS/Atom + .m3u; shares the XML parser with dash) | 5 | 9.2 KB | 3.3 KB |
+| `@boy-offi9-inc/tidepull/playlist` (`pullAll`, item selection; pulls in the core) | 9 | 45.5 KB | 12.4 KB |
+| `@boy-offi9-inc/tidepull/cookies` (cookies.txt) | 2 | 3.8 KB | 1.5 KB |
+| `@boy-offi9-inc/tidepull/loader` (plugins from disk) | 3 | 5.9 KB | 2.1 KB |
 
-Numbers are what `node scripts/size.mjs dist/<entry>.js` reports for each subpath entry (files statically reachable from that entry); the subpath rows are their own modules, not including the core.
+Numbers are what `node scripts/size.mjs dist/<entry>.js` reports for each subpath entry (all files statically reachable from that entry, shared modules counted once per row).
 
 `npm run size` fails the build if the core grows past its budget. CLI and terminal UI are not part of `import "@boy-offi9-inc/tidepull"`.
 
