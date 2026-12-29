@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pluginInit } from "../src/cli-plugin.ts";
@@ -8,10 +8,22 @@ import { loadPlugin } from "../src/loader.ts";
 
 const log = { tag() {} };
 
+// Tests run from source before a build, so dist/index.js is absent on CI. The
+// scaffold's `@boy-offi9-inc/tidepull` import goes through the package exports
+// map, so give the checkout a shim that re-exports the source.
+function ensureSourceShim(): void {
+  const dist = path.join(process.cwd(), "dist");
+  const index = path.join(dist, "index.js");
+  if (!existsSync(index)) {
+    mkdirSync(dist, { recursive: true });
+    writeFileSync(index, 'export * from "../src/index.ts";\n');
+  }
+}
+
 test("plugin init writes a loadable scaffold", async () => {
+  ensureSourceShim();
   const root = mkdtempSync(path.join(tmpdir(), "tp-init-"));
   try {
-    symlinkSync(path.join(process.cwd(), "node_modules"), path.join(root, "node_modules"), "dir");
     const dir = pluginInit("demo", root, log);
     assert.ok(existsSync(path.join(dir, "index.ts")));
     assert.ok(existsSync(path.join(dir, "test", "demo.test.ts")));
