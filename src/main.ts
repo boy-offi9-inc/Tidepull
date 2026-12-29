@@ -23,7 +23,7 @@ import { renderBanner } from "./ui/banner.ts";
 import { pickTheme, THEME_NAMES } from "./ui/theme.ts";
 import { Spinner } from "./ui/spinner.ts";
 import { checkUpdates, renderNotices } from "./updatecheck.ts";
-import { pluginInstall, pluginLint, pluginList, pluginRemove, pluginUpdate } from "./cli-plugin.ts";
+import { pluginInit, pluginInstall, pluginLint, pluginList, pluginRemove, pluginUpdate } from "./cli-plugin.ts";
 
 /** ffmpeg availability for the bare start panel: "ffmpeg 6.1.1" or "ffmpeg: not found (merge and -x disabled)". */
 function ffmpegProbe(): string {
@@ -111,6 +111,14 @@ General:
       --theme NAME   Output theme: ${THEME_NAMES.join(", ")} (or TIDEPULL_THEME; --theme wins)
   -h, --help         Show this help
       --version      Show version
+
+Plugins:
+  tidepull plugin install <npm-package> [more…]   Install plugin packages
+  tidepull plugin list                            List installed plugins
+  tidepull plugin update [--check|--refresh]      Update plugins
+  tidepull plugin remove <file> [more…]           Remove plugin files
+  tidepull plugin lint <file-or-dir> [more…]      Validate plugin files
+  tidepull plugin init <name> [target-dir]        Write a plugin scaffold (then edit, lint, publish)
 
 stdout carries data only (-j, -F, -g, --print-path, --progress-json). Everything else goes to stderr.
 Exit codes: 0 ok, 1 error, 2 usage error, 64 unsupported, 70 extractor broken, 75 rate-limited/transient (retry), 77 auth required, 130 interrupted.`;
@@ -318,8 +326,11 @@ export async function main(argv: string[]): Promise<number> {
       } else if (cmd === "lint") {
         if (!rest.length) throw new TidepullError("usage: tidepull plugin lint <file-or-dir> [more...]");
         await pluginLint(rest, log);
+      } else if (cmd === "init") {
+        if (!rest.length || rest.length > 2) throw new TidepullError("usage: tidepull plugin init <name> [target-dir]");
+        pluginInit(rest[0], rest[1] ?? process.cwd(), log);
       } else {
-        throw new TidepullError("usage: tidepull plugin <install|list|remove|update|lint> …");
+        throw new TidepullError("usage: tidepull plugin <install|list|remove|update|lint|init> …");
       }
       return 0;
     } catch (e) {

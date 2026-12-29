@@ -7,7 +7,7 @@
  * file is copied into the plugin dir. Not part of the library entry point.
  */
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { TidepullError, errMsg } from "./core/errors.ts";
 import { loadPlugin } from "./loader.ts";
@@ -224,4 +224,108 @@ export async function pluginLint(targets: string[], log: { tag: (t: string, s: s
     }
   }
   if (problems) throw new TidepullError(`plugin lint: ${problems} problem(s) found`, 1);
+}
+
+/**
+ * `tidepull plugin init <name>` — write a runnable plugin scaffold the author
+ * can test immediately (`tidepull plugin lint <dir>`, then edit and repeat).
+ */
+export function pluginInit(name: string, outRoot: string, log: { tag: (t: string, s: string) => void }): string {
+  if (!/^[a-z][a-z0-9-]*$/.test(name)) {
+    throw new TidepullError(`plugin init: name "${name}" is invalid — lowercase letters, digits and dashes only`, 2);
+  }
+  const pkgName = `tidepull-plugin-${name}`;
+  const dir = path.join(outRoot, pkgName);
+  if (existsSync(dir)) throw new TidepullError(`plugin init: ${dir} already exists`, 2);
+  mkdirSync(path.join(dir, "test"), { recursive: true });
+
+  writeFileSync(path.join(dir, "package.json"), JSON.stringify({
+    name: `@you/${pkgName}`,
+    version: "0.1.0",
+    description: `${name} extractor plugin for Tidepull`,
+    main: "index.ts",
+    type: "module",
+    license: "MIT",
+    files: ["index.ts"],
+    keywords: ["downloader", "tidepull", "tidepull-plugin", name],
+    peerDependencies: { "@boy-offi9-inc/tidepull": ">=0.26.0 <1.0.0" },
+    devDependencies: { "@boy-offi9-inc/tidepull": "^0.26.0", "@types/node": "^22.0.0", typescript: "^5.8.0" },
+    scripts: { typecheck: "tsc --noEmit", test: "node --test \"test/**/*.test.ts\"" },
+  }, null, 2) + "\n");
+
+  writeFileSync(path.join(dir, "index.ts"), `import { definePlugin, codedError } from "@boy-offi9-inc/tidepull";
+
+// ${name} plugin scaffold. Replace suitable() with a real URL check and
+// extract() with your page/API fetch. See the plugin-dev guide.
+export default definePlugin({
+  version: "0.1.0",
+  npmPackage: "@you/${pkgName}",
+  name: "${name}",
+  apiVersion: 1,
+  extractors: [
+    {
+      name: "${name}",
+      suitable(url) {
+        return url.hostname.endsWith("example.com");
+      },
+      async extract(url, ctx) {
+        const page = await ctx.http.text(url.href, { headers: { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36" } });
+        if (!/<[a-z!]/.test(page.text)) {
+          throw codedError("UPSTREAM_FAILED", \`\${url.hostname} refused the request — the block is upstream, not the URL.\`, "Retry later or from another network.");
+        }
+        throw codedError("EXTRACTOR_BROKEN", "Scaffold: write your extraction logic in extract().", "Log the page with ctx.log.debug(page.text.slice(0, 200)) to inspect what arrived.");
+      },
+    },
+  ],
+});
+`);
+
+  writeFileSync(path.join(dir, "test", `${name}.test.ts`), `import assert from "node:assert/strict";
+import test from "node:test";
+import plugin from "../index.ts";
+
+const extractor = plugin.extractors![0];
+
+test("suitable matches the target site, not the rest of the internet", () => {
+  assert.ok(extractor.suitable!(new URL("https://www.example.com/video/1")));
+  assert.ok(!extractor.suitable!(new URL("https://example.org/video/1")));
+});
+
+test("scaffold extraction throws EXTRACTOR_BROKEN until implemented", async () => {
+  await assert.rejects(
+    extractor.extract(new URL("https://example.com/video/1"), {
+      http: { text: async () => ({ text: "<html>ok</html>", finalUrl: "", status: 200 }) },
+      log: { debug() {}, info() {}, warn() {}, error() {} },
+    } as never),
+    (e: { code?: string }) => e.code === "EXTRACTOR_BROKEN",
+  );
+});
+`);
+
+  writeFileSync(path.join(dir, "tsconfig.json"), JSON.stringify({
+    compilerOptions: { strict: true, noEmit: true, target: "es2022", module: "esnext", moduleResolution: "bundler", allowImportingTsExtensions: true, types: ["node"] },
+    include: ["index.ts", "test"],
+  }, null, 2) + "\n");
+
+  writeFileSync(path.join(dir, "README.md"), `# ${pkgName}
+
+[${name}](https://github.com/boy-offi9-inc/Tidepull) extractor plugin scaffold.
+
+\`\`\`bash
+tidepull plugin lint ${dir}
+\`\`\`
+
+Public content only — no private-content bypass.
+`);
+
+  // make the scaffold lint-able immediately: point its node_modules at the
+  // running CLI's own package (npm installs are a fallback, not required)
+  try {
+    const self = new URL("../", import.meta.url).pathname;
+    mkdirSync(path.join(dir, "node_modules", "@boy-offi9-inc"), { recursive: true });
+    symlinkSync(self, path.join(dir, "node_modules", "@boy-offi9-inc", "tidepull"), "dir");
+  } catch { /* read-only install or unsupported fs — author can npm install */ }
+
+  log.tag("plugin", `${dir} written — edit index.ts, then \`tidepull plugin lint ${dir}\` to test`);
+  return dir;
 }
